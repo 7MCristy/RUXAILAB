@@ -69,6 +69,130 @@ function standardDeviation(values) {
   return Math.sqrt(variance)
 }
 
+/**
+ * Clasifica un porcentaje de cumplimiento en una etiqueta de severidad.
+ * Acepta tanto números como strings con "%"/coma decimal ("83,98%").
+ */
+function getSeverityLabel(value) {
+  const percentageValue = Number.parseFloat(
+    String(value ?? '')
+      .replace('%', '')
+      .replace(',', '.'),
+  )
+  if (!Number.isFinite(percentageValue)) return 'Crítico'
+  if (percentageValue >= 75) return 'Leve'
+  if (percentageValue >= 50) return 'Moderado'
+  if (percentageValue >= 25) return 'Grave'
+  return 'Crítico'
+}
+
+function calculateTestTotals(testStructure) {
+  if (!Array.isArray(testStructure)) return 0
+  return testStructure.reduce((sum, h) => {
+    const qs = h?.questions || h?.heuristicQuestions || []
+    return sum + qs.length
+  }, 0)
+}
+
+/**
+ * Calcula los totales de respuestas: usageCount por tipo, totalAnswered y totalPossible.
+ * Fuente única de verdad para estos cálculos (usada por el informe PDF y los
+ * prompts de síntesis con IA).
+ *
+ * @param {Array} allAnswers - Array de respuestas de evaluadores
+ * @param {Array} allOptions - Array de opciones del test
+ * @returns {{ usageCount: Object, totalAnswered: number, totalPossible: number }}
+ */
+function calculateResponseTotals(allAnswers, allOptions) {
+  const usageCount = {}
+  if (Array.isArray(allOptions)) {
+    allOptions.forEach((opt) => {
+      if (opt.value != null) usageCount[opt.value] = 0
+    })
+  }
+
+  let totalAnswered = 0
+  let totalPossible = 0
+
+  if (Array.isArray(allAnswers)) {
+    allAnswers.forEach((answer) => {
+      const heuristics = answer?.heuristicQuestions || []
+      heuristics.forEach((h) => {
+        const questions = h?.heuristicQuestions || []
+        questions.forEach((q) => {
+          const val = q?.heuristicAnswer?.value
+          const isWarning = q?.heuristicAnswer?.warning === true
+          if (
+            val != null &&
+            Object.prototype.hasOwnProperty.call(usageCount, val)
+          ) {
+            usageCount[val]++
+            totalAnswered++
+            totalPossible++
+          } else if (isWarning) {
+            totalPossible++
+          }
+        })
+      })
+    })
+  }
+
+  return { usageCount, totalAnswered, totalPossible }
+}
+
+/**
+ * Extrae los textos de comentario de una pregunta, tolerando el formato
+ * array nuevo (comments[]) y el legacy (heuristicComment string suelto).
+ */
+function getQuestionCommentTexts(question) {
+  const normalize = (value) => String(value ?? '').replace(/\s+/g, ' ').trim()
+  const seen = new Set()
+  const result = []
+
+  const tryAdd = (rawText, source) => {
+    const text = normalize(rawText)
+    if (!text) return
+    const key = text.toLowerCase()
+    if (seen.has(key)) return
+    seen.add(key)
+    result.push({ text, source })
+  }
+
+  const arrayComments = Array.isArray(question?.comments)
+    ? question.comments
+    : Array.isArray(question?.heuristicAnswer?.comments)
+      ? question.heuristicAnswer.comments
+      : []
+  arrayComments.forEach((comment) => {
+    const text = typeof comment === 'string' ? comment : comment?.text
+    tryAdd(text, 'array')
+  })
+
+  tryAdd(question?.heuristicComment, 'legacy')
+  tryAdd(question?.heuristicAnswer?.heuristicComment, 'legacy')
+
+  return result
+}
+
+/**
+ * Clasifica la respuesta de una pregunta en una única categoría canónica.
+ * @returns {'answered'|'noAplica'|'warning'|'noReply'}
+ */
+function classifyQuestionResponse(question) {
+  const value = question?.heuristicAnswer?.value
+  const isWarning = question?.heuristicAnswer?.warning === true
+
+  if (isWarning) return 'warning'
+  if (value === null || value === undefined) return 'noAplica'
+  if (
+    value === '' ||
+    Object.values(question?.heuristicAnswer || {}).length < 3
+  ) {
+    return 'noReply'
+  }
+  return 'answered'
+}
+
 function parseTimeSpentToMs(timeSpent) {
   if (typeof timeSpent !== 'string') return 0
 
@@ -556,4 +680,9 @@ export {
   buildHeuristicsEvaluator,
   parseTimeSpentToMs,
   formatTimeSpentFromMs,
+  getSeverityLabel,
+  calculateTestTotals,
+  calculateResponseTotals,
+  getQuestionCommentTexts,
+  classifyQuestionResponse,
 }

@@ -38,6 +38,17 @@
             </v-stepper-item>
           </v-stepper-header>
 
+          <v-row v-if="step < 3" class="ma-0 px-4" justify="end">
+            <v-btn
+              variant="text"
+              size="small"
+              color="blue-grey-darken-2"
+              @click="step = 3"
+            >
+              Saltar al paso 3 (Generar informe)
+            </v-btn>
+          </v-row>
+
           <v-stepper-window style="background-color: #f5f7ff" class="mt-0">
             <v-stepper-window-item :value="1" class="align-mid pt-5 min-h-500">
               <div v-if="loading">Saving Conclusion on Test....</div>

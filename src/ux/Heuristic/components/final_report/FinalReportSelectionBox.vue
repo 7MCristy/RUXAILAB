@@ -101,16 +101,6 @@
       <!-- Espaço expansível entre o título e os botões -->
       <div class="flex-grow-1" />
 
-      <v-row class="ma-0" justify="space-between" align-content="end">
-        <v-btn
-          color="blue-grey-darken-3"
-          elevation="0"
-          @click="$emit('return-step')"
-        >
-          {{ $t('buttons.previous') }}
-        </v-btn>
-      </v-row>
-
       <!-- ════════════════════════════════════════════════════════════════
            SÍNTESIS DE INFORME CON IA (opcional, generada en el cliente)
            Alternativa al PDF generado por el backend de arriba: produce el
@@ -118,7 +108,14 @@
            mediante Gemini (o Ollama local si Gemini no tiene cuota). No
            sustituye el flujo existente — es una vía adicional.
            ════════════════════════════════════════════════════════════════ -->
-      <v-row class="ma-0 mt-4" justify="end">
+      <v-row class="ma-0" justify="space-between" align="center">
+        <v-btn
+          color="blue-grey-darken-3"
+          elevation="0"
+          @click="$emit('return-step')"
+        >
+          {{ $t('buttons.previous') }}
+        </v-btn>
         <div class="d-flex ga-2 align-center flex-wrap">
           <div class="d-flex ga-4 mr-2">
             <v-chip

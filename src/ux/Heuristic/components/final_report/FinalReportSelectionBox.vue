@@ -109,10 +109,6 @@
         >
           {{ $t('buttons.previous') }}
         </v-btn>
-        <v-btn :disabled="isLoading" color="orange" @click="submitPdf">
-          <span v-if="!isLoading">{{ $t('pages.finalReport.pdf') }}</span>
-          <span v-else>{{ $t('pages.finalReport.options.loading') }}</span>
-        </v-btn>
       </v-row>
 
       <!-- ════════════════════════════════════════════════════════════════
@@ -168,11 +164,11 @@
             </v-chip>
           </div>
           <v-btn :disabled="isLoading" color="blue-grey" @click="previewPdf">
-            <span v-if="!isLoading">Vista previa sin IA</span>
+            <span v-if="!isLoading">Preview without AI</span>
             <span v-else>{{ $t('pages.finalReport.options.loading') }}</span>
           </v-btn>
           <v-btn :disabled="isLoading" color="orange" @click="previewPdfWithAi">
-            <span v-if="!isLoading">Vista previa con IA</span>
+            <span v-if="!isLoading">Preview with AI</span>
             <span v-else>{{ $t('pages.finalReport.options.loading') }}</span>
           </v-btn>
         </div>

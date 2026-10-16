@@ -329,40 +329,51 @@ function blobToBase64(blob) {
 }
 
 /**
+ * Descarga una respuesta como base64 solo si de verdad es una imagen.
+ * Evita el caso en que un proxy/SPA fallback devuelve 200 con un HTML
+ * (p. ej. index.html) en vez de 404, que pasaría como "éxito" si solo
+ * se mirara response.ok.
+ */
+async function fetchImageAsBase64(fetchUrl) {
+  const response = await fetch(fetchUrl)
+  if (!response.ok) return null
+  const contentType = response.headers.get('content-type') || ''
+  if (!contentType.startsWith('image/')) return null
+  const blob = await response.blob()
+  return blobToBase64(blob)
+}
+
+/**
  * Carga una imagen desde una URL y la convierte a base64 para jsPDF.
- * Usa proxy del dev server para evitar CORS. Retorna null si falla.
+ * En desarrollo usa el proxy del dev server (ver vue.config.js) para
+ * evitar CORS; si no está disponible, intenta un fetch directo (requiere
+ * CORS configurado en el bucket de Storage). Retorna null si ambas fallan.
  */
 async function loadImageAsBase64(url) {
   if (!url) return null
 
-  // 1) Proxy del dev server (misma origen, sin CORS)
+  const proxyUrl = url.replace(
+    'https://firebasestorage.googleapis.com',
+    '/storage-proxy',
+  )
+
   try {
-    const proxyUrl = url.replace(
-      'https://firebasestorage.googleapis.com',
-      '/storage-proxy',
-    )
-    const response = await fetch(proxyUrl)
-    if (response.ok) {
-      const blob = await response.blob()
-      const base64 = await blobToBase64(blob)
-      return base64
-    }
+    const viaProxy = await fetchImageAsBase64(proxyUrl)
+    if (viaProxy) return viaProxy
   } catch {
     // proxy failed, try direct
   }
 
-  // 2) Fallback: fetch directo (si CORS está configurado en el bucket)
   try {
-    const response = await fetch(url)
-    if (response.ok) {
-      const blob = await response.blob()
-      const base64 = await blobToBase64(blob)
-      return base64
-    }
+    const direct = await fetchImageAsBase64(url)
+    if (direct) return direct
   } catch {
     // direct fetch also failed
   }
 
+  console.warn(
+    `[pdfGenerator] No se pudo cargar la imagen para el PDF (proxy ni fetch directo funcionaron, revisa CORS del bucket en producción): ${url}`,
+  )
   return null
 }
 

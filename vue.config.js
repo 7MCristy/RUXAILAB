@@ -31,6 +31,18 @@ module.exports = {
           !/ResizeObserver loop/.test(error?.message ?? ''),
       },
     },
+    // Reenvía las imágenes de Firebase Storage por el propio dev server para
+    // que el navegador las vea como same-origin y no haga falta CORS en el
+    // bucket. Usado por loadImageAsBase64() en pdfGenerator.js al incrustar
+    // capturas de los evaluadores en el PDF.
+    proxy: {
+      '/storage-proxy': {
+        target: 'https://firebasestorage.googleapis.com',
+        changeOrigin: true,
+        secure: true,
+        pathRewrite: { '^/storage-proxy': '' },
+      },
+    },
   },
 
   configureWebpack: {

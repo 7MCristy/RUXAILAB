@@ -79,19 +79,78 @@
             <!-- Paso intermedio: comentarios por heurística -->
             <v-stepper-window-item :value="2" class="align-mid pt-5 min-h-500">
               <div class="container">
-                <h3 class="mb-6">Comentarios por heurística</h3>
-                <div
-                  v-for="heuristic in test?.testStructure || []"
-                  :key="heuristic.id"
-                  class="mb-4"
-                >
-                  <TextareaForm
-                    v-model="heuristicComments[heuristic.id]"
-                    :title="heuristic.title || heuristic.name"
-                    :subtitle="'Escribe un comentario para esta heurística'"
-                  />
+                <div class="d-flex justify-space-between align-center mb-6">
+                  <h3>Comentarios por heurística</h3>
+                  <v-chip color="primary" variant="tonal">
+                    {{ commentsCount }} / {{ totalQuestions }} preguntas
+                  </v-chip>
                 </div>
-                <v-row class="ma-0" justify="space-between" align-content="end">
+
+                <div
+                  class="comments-container"
+                  style="max-height: 60vh; overflow-y: auto"
+                >
+                  <v-expansion-panels variant="accordion" multiple>
+                    <v-expansion-panel
+                      v-for="(heuristic, hIndex) in test?.testStructure || []"
+                      :key="heuristic.id"
+                      :value="heuristic.id"
+                    >
+                      <v-expansion-panel-title>
+                        <div class="d-flex align-center ga-2">
+                          <v-icon
+                            :color="
+                              getHeuristicCommentCount(heuristic) > 0
+                                ? 'success'
+                                : 'grey'
+                            "
+                            size="small"
+                          >
+                            {{
+                              getHeuristicCommentCount(heuristic) > 0
+                                ? 'mdi-check-circle'
+                                : 'mdi-circle-outline'
+                            }}
+                          </v-icon>
+                          <span class="font-weight-medium">
+                            {{ hIndex + 1 }}. {{ heuristic.title || heuristic.name }}
+                          </span>
+                          <v-chip
+                            v-if="getHeuristicCommentCount(heuristic) > 0"
+                            size="x-small"
+                            color="primary"
+                            variant="tonal"
+                            class="ml-2"
+                          >
+                            {{ getHeuristicCommentCount(heuristic) }}/{{
+                              (heuristic.questions || []).length
+                            }}
+                          </v-chip>
+                        </div>
+                      </v-expansion-panel-title>
+                      <v-expansion-panel-text>
+                        <div class="d-flex flex-column ga-4 py-2">
+                          <div
+                            v-for="(question, qIndex) in heuristic.questions || []"
+                            :key="question.id"
+                            class="question-comment-block"
+                          >
+                            <p class="text-body-2 font-weight-medium text-grey-darken-3 mb-1">
+                              Q{{ qIndex + 1 }} — {{ question.title || question.text }}
+                            </p>
+                            <TextareaForm
+                              v-model="heuristicComments[heuristic.id][question.id]"
+                              :title="'Comentario Q' + (qIndex + 1)"
+                              :subtitle="'Escribe un comentario para esta pregunta'"
+                            />
+                          </div>
+                        </div>
+                      </v-expansion-panel-text>
+                    </v-expansion-panel>
+                  </v-expansion-panels>
+                </div>
+
+                <v-row class="ma-0 mt-6" justify="space-between" align-content="end">
                   <v-btn
                     color="blue-grey-darken-3"
                     elevation="0"
@@ -131,6 +190,7 @@ import { instantiateStudyByType } from '@/shared/constants/methodDefinitions'
 import PageWrapper from '@/shared/views/template/PageWrapper.vue'
 import IntroFinalReport from '@/ux/Heuristic/components/IntroFinalReport.vue'
 import TextareaForm from '@/shared/components/TextareaForm.vue'
+import { calculateTestTotals } from '@/ux/Heuristic/utils/statistics'
 
 const store = useStore()
 const router = useRouter()
@@ -144,7 +204,7 @@ const loading = ref(false)
 
 const test = computed(() => store.getters.test)
 
-// Comentarios por heurística (reactivo por id)
+// Comentarios por heurística, uno por pregunta: heuristicComments[heuristicId][questionId]
 const heuristicComments = reactive({})
 
 // Convierte un comentario guardado a texto plano/HTML seguro para el editor.
@@ -161,30 +221,68 @@ const normalizeComment = (raw) => {
   return ''
 }
 
+// Contador de comentarios completados (total de preguntas con comentario)
+const commentsCount = computed(() => {
+  let count = 0
+  for (const heuComments of Object.values(heuristicComments)) {
+    if (heuComments && typeof heuComments === 'object') {
+      for (const text of Object.values(heuComments)) {
+        if (text && text.trim().length > 0) count++
+      }
+    }
+  }
+  return count
+})
+
+// Total de preguntas del test
+const totalQuestions = computed(() =>
+  calculateTestTotals(test.value?.testStructure || []),
+)
+
+const getHeuristicCommentCount = (heuristic) => {
+  const heuComments = heuristicComments[heuristic.id]
+  if (!heuComments || typeof heuComments !== 'object') return 0
+  return Object.values(heuComments).filter((t) => t && t.trim().length > 0)
+    .length
+}
+
 // Cargar comentarios existentes del test
 watch(
   () => test.value,
   (testValue) => {
-    if (testValue?.heuristicComments) {
-      Object.entries(testValue.heuristicComments).forEach(([id, raw]) => {
-        heuristicComments[id] = normalizeComment(raw)
-      })
-    }
+    if (!testValue?.heuristicComments) return
+    Object.entries(testValue.heuristicComments).forEach(([heuId, raw]) => {
+      if (!heuristicComments[heuId]) heuristicComments[heuId] = {}
+      // Formato antiguo: un Delta de Quill o un string suelto por heurística
+      // (previo al modelo actual, un comentario por pregunta). No hay un
+      // question.id al que asociarlo, así que no se puede migrar 1:1; se
+      // descarta en vez de arriesgarse a corromper el objeto por pregunta.
+      if (typeof raw === 'string' || (raw && Array.isArray(raw.ops))) return
+      if (raw && typeof raw === 'object') {
+        Object.entries(raw).forEach(([qId, text]) => {
+          heuristicComments[heuId][qId] = normalizeComment(text)
+        })
+      }
+    })
   },
   { immediate: true },
 )
 
-// Inicializar campos vacíos para nuevas heurísticas
+// Inicializar campos vacíos para nuevas heurísticas/preguntas
 watch(
   () => test.value?.testStructure,
   (structure) => {
-    if (Array.isArray(structure)) {
-      structure.forEach((heuristic) => {
-        if (!(heuristic.id in heuristicComments)) {
-          heuristicComments[heuristic.id] = ''
+    if (!Array.isArray(structure)) return
+    structure.forEach((heuristic) => {
+      if (!heuristicComments[heuristic.id]) {
+        heuristicComments[heuristic.id] = {}
+      }
+      ;(heuristic.questions || []).forEach((question) => {
+        if (!(question.id in heuristicComments[heuristic.id])) {
+          heuristicComments[heuristic.id][question.id] = ''
         }
       })
-    }
+    })
   },
   { immediate: true },
 )

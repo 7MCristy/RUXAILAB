@@ -18,10 +18,14 @@
         </v-row>
 
         <v-card-text>
-          <quill-editor
+          <QuillEditor
             ref="quillRef"
-            v-model:value="value"
-            :options="editorOptions"
+            v-model:content="value"
+            content-type="html"
+            theme="snow"
+            :toolbar="toolbarOptions"
+            :read-only="props.readonly"
+            :placeholder="t('common.enterTextHere')"
             :class="['editor-container', { 'editor-readonly': props.readonly }]"
             @ready="applyReadonlyAttributes"
           />
@@ -34,6 +38,7 @@
 <script setup>
 import { watch, computed, nextTick, ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { QuillEditor } from '@vueup/vue-quill'
 
 const { t } = useI18n()
 
@@ -60,26 +65,21 @@ const props = defineProps({
   },
 })
 
-const editorOptions = computed(() => ({
-  theme: 'snow',
-  readOnly: props.readonly,
-  placeholder: t('common.enterTextHere'),
-  modules: {
-    toolbar: props.readonly
-      ? false
-      : [
-          ['bold', 'italic', 'underline'],
-          [{ list: 'ordered' }, { list: 'bullet' }],
-          ['link'],
-          ['clean'],
-        ],
-  },
-}))
+const toolbarOptions = computed(() =>
+  props.readonly
+    ? false
+    : [
+        ['bold', 'italic', 'underline'],
+        [{ list: 'ordered' }, { list: 'bullet' }],
+        ['link'],
+        ['clean'],
+      ],
+)
 
 const applyReadonlyAttributes = async () => {
   await nextTick()
-  const root = quillRef.value?.$el || quillRef.value
-  const editor = root?.querySelector?.('.ql-editor')
+  const container = quillRef.value?.getEditor?.()
+  const editor = container?.querySelector?.('.ql-editor')
   if (!editor) return
 
   if (props.readonly) {

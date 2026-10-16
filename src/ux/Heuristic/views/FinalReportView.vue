@@ -147,12 +147,28 @@ const test = computed(() => store.getters.test)
 // Comentarios por heurística (reactivo por id)
 const heuristicComments = reactive({})
 
+// Convierte un comentario guardado a texto plano/HTML seguro para el editor.
+// Datos antiguos de Firestore pueden venir como Delta de Quill ({ ops: [...] })
+// en vez de un string; si se pasa tal cual al quill-editor, este revienta
+// (p. ej. "delta.slice is not a function").
+const normalizeComment = (raw) => {
+  if (typeof raw === 'string') return raw
+  if (raw && Array.isArray(raw.ops)) {
+    return raw.ops
+      .map((op) => (typeof op.insert === 'string' ? op.insert : ''))
+      .join('')
+  }
+  return ''
+}
+
 // Cargar comentarios existentes del test
 watch(
   () => test.value,
   (testValue) => {
     if (testValue?.heuristicComments) {
-      Object.assign(heuristicComments, testValue.heuristicComments)
+      Object.entries(testValue.heuristicComments).forEach(([id, raw]) => {
+        heuristicComments[id] = normalizeComment(raw)
+      })
     }
   },
   { immediate: true },

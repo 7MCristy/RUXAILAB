@@ -46,9 +46,25 @@ const value = defineModel({ type: String, default: '' })
 const emit = defineEmits(['update:value'])
 const quillRef = ref(null)
 
-watch(value, (newValue) => {
-  emit('update:value', newValue)
-})
+// El modelo puede llegar siendo un objeto (p. ej. datos antiguos guardados
+// como Delta de Quill: { ops: [...] }). QuillEditor espera un string con
+// content-type="html" y revienta ("delta.slice is not a function") si no lo es.
+watch(
+  value,
+  (newValue) => {
+    if (typeof newValue !== 'string') {
+      value.value =
+        newValue && Array.isArray(newValue.ops)
+          ? newValue.ops
+              .map((op) => (typeof op.insert === 'string' ? op.insert : ''))
+              .join('')
+          : ''
+      return
+    }
+    emit('update:value', newValue)
+  },
+  { immediate: true },
+)
 
 const props = defineProps({
   title: {

@@ -112,6 +112,7 @@ export async function generateAiReportWithFallback(
     try {
       return await tryGemini(finalReportItem)
     } catch (geminiError) {
+      console.error('[AI] ❌ Gemini falló:', geminiError.message)
       if (
         geminiError.message.includes('429') ||
         geminiError.message.includes('quota')

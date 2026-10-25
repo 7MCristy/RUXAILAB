@@ -109,9 +109,13 @@ function parseFallbackHeuristicList(textString, sortedByImpact = []) {
 //      final para cuando el modelo omite tanto los corchetes como los dos
 //      puntos.
 // Guion bajo, espacio o sin separador entre palabras, y singular/plural en
-// "propuesta(s)", se toleran en los tres casos.
+// "propuesta(s)", se toleran en los cuatro casos.
+//   4) Cierre SIN corchetes "/ESTADO_ACTUAL": se ha observado que Gemini a
+//      veces cierra el subapartado con solo la barra, sin los corchetes
+//      que sí usa para abrirlo — sin esta forma, ese texto de cierre se
+//      colaba tal cual al final del contenido del subapartado anterior.
 const LABEL_TOKEN_REGEX =
-  /\[(?<slash1>\/)?\s*(?<label1>ESTADO[ _]?ACTUAL|IMPACTO[ _]?NEGATIVO|PROPUESTAS?[ _]?DE[ _]?MEJORA|RESUMEN[ _]?EJECUTIVO)\s*\]|^[ \t]*(?:[-*]\s*)?\*{0,2}(?<label2>ESTADO[ _]?ACTUAL|IMPACTO[ _]?NEGATIVO|PROPUESTAS?[ _]?DE[ _]?MEJORA|RESUMEN[ _]?EJECUTIVO)\*{0,2}\s*:\*{0,2}|^[ \t]*(?<label3>ESTADO[ _]?ACTUAL|IMPACTO[ _]?NEGATIVO|PROPUESTAS?[ _]?DE[ _]?MEJORA|RESUMEN[ _]?EJECUTIVO)[ \t]*$/gim
+  /\[(?<slash1>\/)?\s*(?<label1>ESTADO[ _]?ACTUAL|IMPACTO[ _]?NEGATIVO|PROPUESTAS?[ _]?DE[ _]?MEJORA|RESUMEN[ _]?EJECUTIVO)\s*\]|^[ \t]*(?:[-*]\s*)?\*{0,2}(?<label2>ESTADO[ _]?ACTUAL|IMPACTO[ _]?NEGATIVO|PROPUESTAS?[ _]?DE[ _]?MEJORA|RESUMEN[ _]?EJECUTIVO)\*{0,2}\s*:\*{0,2}|^[ \t]*(?<label3>ESTADO[ _]?ACTUAL|IMPACTO[ _]?NEGATIVO|PROPUESTAS?[ _]?DE[ _]?MEJORA|RESUMEN[ _]?EJECUTIVO)[ \t]*$|(?<slash4>\/)(?<label4>ESTADO[ _]?ACTUAL|IMPACTO[ _]?NEGATIVO|PROPUESTAS?[ _]?DE[ _]?MEJORA|RESUMEN[ _]?EJECUTIVO)\b/gim
 
 const LABEL_KEY_MAP = {
   ESTADOACTUAL: 'estadoActual',
@@ -160,9 +164,11 @@ function extractLabeledBlocks(blockText) {
     resumenEjecutivo: '',
   }
   const allMatches = [...blockText.matchAll(LABEL_TOKEN_REGEX)]
-  // slash1 solo existe en la forma con corchetes y solo se rellena cuando
-  // es la etiqueta de CIERRE "[/...]" — esos matches no abren un apartado.
-  const openMatches = allMatches.filter((m) => !m.groups.slash1)
+  // slash1/slash4 solo se rellenan cuando es la etiqueta de CIERRE
+  // ("[/...]" o "/..." sin corchetes) — esos matches no abren un apartado.
+  const openMatches = allMatches.filter(
+    (m) => !m.groups.slash1 && !m.groups.slash4,
+  )
   if (openMatches.length === 0) return result
 
   // Contenido ANTES de la primera etiqueta reconocida: a veces el modelo

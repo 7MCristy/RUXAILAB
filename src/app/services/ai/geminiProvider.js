@@ -104,53 +104,74 @@ export function isGeminiConfigured() {
   return Boolean(GEMINI_API_KEY)
 }
 
+const REPORT_SECTION_KEYS = [
+  'introduccion',
+  'porcentajes',
+  'tipos_respuesta',
+  'analisis_heuristico',
+  'comparativa',
+  'conclusion',
+]
+
+/**
+ * Extrae por regex el valor en bruto de una clave JSON tipo `"key": "..."`
+ * y lo desescapa (\n, \", etc.) reutilizando JSON.parse sobre la cadena
+ * entrecomillada. Si el valor quedó cortado a mitad (sin comilla de
+ * cierre, típico de un truncamiento por maxOutputTokens), recupera lo que
+ * haya hasta el final del texto en vez de perder la clave entera.
+ */
+function extractJsonStringValue(content, key) {
+  const closedRegex = new RegExp(`"${key}"\\s*:\\s*"((?:\\\\.|[^"\\\\])*)"`, 's')
+  const closedMatch = content.match(closedRegex)
+  let raw = closedMatch ? closedMatch[1] : null
+  if (raw == null) {
+    const openRegex = new RegExp(`"${key}"\\s*:\\s*"((?:\\\\.|[^"\\\\])*)$`, 's')
+    const openMatch = content.match(openRegex)
+    raw = openMatch ? openMatch[1] : null
+  }
+  if (raw == null) return null
+  try {
+    return JSON.parse(`"${raw}"`)
+  } catch {
+    return raw
+  }
+}
+
 /**
  * Repara una respuesta JSON incompleta (típicamente truncada por
  * maxOutputTokens antes de cerrar el objeto). Extrae cada clave conocida
  * directamente por regex en vez de recurrir al parser de texto libre, que
  * busca marcadores (===SECCION:X===) que el prompt en modo JSON ya no
  * genera — usarlo aquí solo produciría basura (fragmentos de JSON mal
- * interpretados como prosa). Si el valor de una clave quedó cortado a
- * mitad (sin comilla de cierre), se recupera lo que haya hasta el corte en
- * vez de perder la clave entera.
+ * interpretados como prosa).
  */
 function repairTruncatedGeminiJson(content) {
-  const KEYS = [
-    'introduccion',
-    'porcentajes',
-    'tipos_respuesta',
-    'analisis_heuristico',
-    'comparativa',
-    'conclusion',
-  ]
   const parsed = {}
-  for (const key of KEYS) {
-    const closedRegex = new RegExp(
-      `"${key}"\\s*:\\s*"((?:\\\\.|[^"\\\\])*)"`,
-      's',
-    )
-    const closedMatch = content.match(closedRegex)
-    let raw = closedMatch ? closedMatch[1] : null
-    if (raw == null) {
-      // El valor quedó truncado antes de la comilla de cierre: toma todo
-      // lo que haya desde la apertura hasta el final del texto recibido.
-      const openRegex = new RegExp(
-        `"${key}"\\s*:\\s*"((?:\\\\.|[^"\\\\])*)$`,
-        's',
-      )
-      const openMatch = content.match(openRegex)
-      raw = openMatch ? openMatch[1] : ''
-    }
-    // El fragmento capturado sigue escapado como JSON (\n, \", etc.) —
-    // reutiliza JSON.parse para desescaparlo; si el propio fragmento
-    // termina a mitad de una secuencia de escape, cae al texto crudo.
-    try {
-      parsed[key] = JSON.parse(`"${raw}"`)
-    } catch {
-      parsed[key] = raw
-    }
+  for (const key of REPORT_SECTION_KEYS) {
+    parsed[key] = extractJsonStringValue(content, key) ?? ''
   }
   return parsed
+}
+
+/**
+ * A veces el modelo, pese al responseSchema, repite el objeto JSON
+ * completo como VALOR de un único campo (observado sobre todo en
+ * "introduccion") en vez de rellenar solo su propio texto — el JSON a
+ * nivel de API sigue siendo válido (por eso JSON.parse(content) no
+ * lanza), pero ese valor concreto es a su vez un texto con pinta de JSON.
+ * Si se detecta el patrón (empieza por "{" y contiene OTRA clave conocida
+ * de las 6 secciones), se re-extrae solo el fragmento que le corresponde
+ * a esta clave.
+ */
+function unwrapIfSelfContainsJson(value, key) {
+  if (!value || typeof value !== 'string') return value
+  const trimmed = value.trimStart()
+  if (!trimmed.startsWith('{')) return value
+  const hasOtherKey = REPORT_SECTION_KEYS.some(
+    (otherKey) => otherKey !== key && trimmed.includes(`"${otherKey}"`),
+  )
+  if (!hasOtherKey) return value
+  return extractJsonStringValue(value, key) ?? value
 }
 
 /**
@@ -173,16 +194,13 @@ function parseGeminiJsonSections(content) {
     parsed = repairTruncatedGeminiJson(content)
   }
 
-  const sections = {
-    introduccion: cleanSectionText(parsed?.introduccion || ''),
-    porcentajes: cleanSectionText(parsed?.porcentajes || ''),
-    tipos_respuesta: cleanSectionText(parsed?.tipos_respuesta || ''),
-    analisis_heuristico: cleanSectionText(parsed?.analisis_heuristico || ''),
-    comparativa: cleanSectionText(parsed?.comparativa || ''),
-    conclusion: cleanSectionText(parsed?.conclusion || ''),
+  const sections = {}
+  for (const key of REPORT_SECTION_KEYS) {
+    const unwrapped = unwrapIfSelfContainsJson(parsed?.[key] || '', key)
+    sections[key] = cleanSectionText(unwrapped)
   }
   sections.analisis_heuristico_blocks = parseHeuristicAnalysis(
-    parsed?.analisis_heuristico || '',
+    sections.analisis_heuristico,
   )
 
   console.log('[Gemini] 📊 Secciones JSON parseadas:', {

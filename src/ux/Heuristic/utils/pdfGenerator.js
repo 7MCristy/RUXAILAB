@@ -1310,11 +1310,6 @@ export async function generateHeuristicPdf(reportData, options = {}) {
         })
       }
       if (aiBlock.resumenEjecutivo) {
-        writeParagraph('Resumen ejecutivo', {
-          bold: true,
-          size: 10,
-          spacing: 2,
-        })
         writeParagraph(stripMarkdown(aiBlock.resumenEjecutivo), {
           size: 10,
           spacing: 4,

@@ -155,23 +155,48 @@ function repairTruncatedGeminiJson(content) {
 
 /**
  * A veces el modelo, pese al responseSchema, repite el objeto JSON
- * completo como VALOR de un único campo (observado sobre todo en
- * "introduccion") en vez de rellenar solo su propio texto — el JSON a
- * nivel de API sigue siendo válido (por eso JSON.parse(content) no
+ * completo (o el de OTRA sección) como VALOR de un único campo — el JSON
+ * a nivel de API sigue siendo válido (por eso JSON.parse(content) no
  * lanza), pero ese valor concreto es a su vez un texto con pinta de JSON.
- * Si se detecta el patrón (empieza por "{" y contiene OTRA clave conocida
- * de las 6 secciones), se re-extrae solo el fragmento que le corresponde
- * a esta clave.
+ * Observado en dos variantes:
+ *   1) El valor contiene SU PROPIA clave embebida (p.ej. introduccion
+ *      repite el objeto entero) — se recupera el fragmento correcto.
+ *   2) El valor es el JSON de OTRA sección (p.ej. introduccion contiene
+ *      literalmente `{ "conclusion": "..." }`) — no hay forma fiable de
+ *      recuperar el texto que debía ir aquí, así que se devuelve `null`
+ *      para que el llamador trate la respuesta entera como corrupta y
+ *      reintente, en vez de mostrar el contenido de otra sección bajo
+ *      este título.
+ * @returns {string|null} El texto desenvuelto, o `null` si es irrecuperable.
  */
 function unwrapIfSelfContainsJson(value, key) {
   if (!value || typeof value !== 'string') return value
   const trimmed = value.trimStart()
   if (!trimmed.startsWith('{')) return value
-  const hasOtherKey = REPORT_SECTION_KEYS.some(
-    (otherKey) => otherKey !== key && trimmed.includes(`"${otherKey}"`),
+
+  const hasAnyKnownKey = REPORT_SECTION_KEYS.some((k) =>
+    trimmed.includes(`"${k}"`),
   )
-  if (!hasOtherKey) return value
-  return extractJsonStringValue(value, key) ?? value
+  if (!hasAnyKnownKey) return value
+
+  // Intento 1: el JSON embebido es válido y completo — leer la propia
+  // clave directamente.
+  try {
+    const embedded = JSON.parse(trimmed)
+    if (embedded && typeof embedded[key] === 'string') {
+      return embedded[key]
+    }
+  } catch {
+    // JSON embebido incompleto/inválido — seguir con el fallback por regex.
+  }
+
+  // Intento 2: igual, pero tolerante a JSON incompleto/truncado.
+  const ownValue = extractJsonStringValue(value, key)
+  if (ownValue != null) return ownValue
+
+  // La propia clave no aparece en el JSON embebido: es el contenido de
+  // otra sección, irrecuperable para esta clave.
+  return null
 }
 
 /**
@@ -195,13 +220,29 @@ function parseGeminiJsonSections(content) {
   }
 
   const sections = {}
+  const corruptedKeys = []
   for (const key of REPORT_SECTION_KEYS) {
     const unwrapped = unwrapIfSelfContainsJson(parsed?.[key] || '', key)
-    sections[key] = cleanSectionText(unwrapped)
+    if (unwrapped === null) {
+      corruptedKeys.push(key)
+      sections[key] = ''
+    } else {
+      sections[key] = cleanSectionText(unwrapped)
+    }
   }
   sections.analisis_heuristico_blocks = parseHeuristicAnalysis(
     sections.analisis_heuristico,
   )
+
+  if (corruptedKeys.length > 0) {
+    // El modelo mezcló el contenido de otra sección en estas claves sin
+    // forma de recuperarlo — mejor reintentar la generación entera (ver
+    // retry loop en generateAiReportWithGemini) que mostrar el texto de
+    // una sección bajo el título de otra.
+    throw new Error(
+      `GEMINI_SECCIONES_CORRUPTAS: ${corruptedKeys.join(', ')} contienen el JSON de otra sección en vez de su propio texto`,
+    )
+  }
 
   console.log('[Gemini] 📊 Secciones JSON parseadas:', {
     introduccion: sections.introduccion.length,
@@ -345,8 +386,18 @@ export async function generateAiReportWithGemini(finalReportItem) {
         const is503 =
           retryError.message.includes('503') ||
           retryError.message.includes('UNAVAILABLE')
+        const isCorruptedSections = retryError.message.includes(
+          'GEMINI_SECCIONES_CORRUPTAS',
+        )
 
-        if ((is429 || is503) && attempt < MAX_RETRIES) {
+        if (isCorruptedSections) {
+          console.warn(
+            '[Gemini] ⚠️ Respuesta con secciones mezcladas, reintentando generación:',
+            retryError.message,
+          )
+        }
+
+        if ((is429 || is503 || isCorruptedSections) && attempt < MAX_RETRIES) {
           const delay = is429 ? RETRY_DELAY_MS : 5000 * (attempt + 1)
           await new Promise((r) => setTimeout(r, delay))
           continue

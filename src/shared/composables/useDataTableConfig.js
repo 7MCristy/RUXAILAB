@@ -1,13 +1,6 @@
 import { computed, toRef, unref } from 'vue'
 import { getSessionStatus } from '@/shared/utils/sessionsUtils'
-
-const toSortableTimestamp = (value) => {
-  if (!value) return 0
-  if (typeof value?.toMillis === 'function') return value.toMillis()
-
-  const timestamp = new Date(value).getTime()
-  return Number.isNaN(timestamp) ? 0 : timestamp
-}
+import { toSortableTimestamp } from '@/shared/utils/dateUtils'
 
 const getSessionItemValue = (item) =>
   [item.id, item.userDocId ?? item.email, item.email, item.testDate]
@@ -22,6 +15,9 @@ const getSortableOwner = (item, type) => {
   if (type === 'publicTemplates') {
     return item.header?.templateAuthor?.userEmail ?? ''
   }
+  if (type === 'sessions') {
+    return item.study?.testAdmin?.email ?? item.study?.testAuthorEmail ?? ''
+  }
 
   return item.testAdmin?.email ?? item.testAuthorEmail ?? ''
 }
@@ -33,6 +29,7 @@ const getSortableCreationDate = (item, type) => {
   if (type === 'myTemplates' || type === 'publicTemplates') {
     return item.header?.creationDate ?? 0
   }
+  if (type === 'sessions') return toSortableTimestamp(item.createdAt)
 
   return item.creationDate ?? item.updateDate ?? 0
 }
@@ -74,36 +71,34 @@ export function useDataTableConfig(type, t, options = {}) {
     ]
 
     if (currentType === 'sessions') {
-      if (currentType === 'sessions') {
-        baseHeaders.push({
-          title: t('Sessions.headers.staff'),
-          key: 'staff',
-          sortable: false,
-          align: 'start',
-        })
+      baseHeaders.push({
+        title: t('Sessions.headers.staff'),
+        key: 'staff',
+        sortable: false,
+        align: 'start',
+      })
 
-        baseHeaders.push({
-          title: t('common.table.participants'),
-          key: 'participants',
-          sortable: false,
-          align: 'start',
-        })
+      baseHeaders.push({
+        title: t('common.table.participants'),
+        key: 'participants',
+        sortable: false,
+        align: 'start',
+      })
 
-        baseHeaders.push({
-          title: t('common.table.status'),
-          key: 'status',
-          sortable: true,
-          value: (item) =>
-            getSessionStatus(item.scheduledAt, item.lifecycleStatus).status,
-        })
+      baseHeaders.push({
+        title: t('common.table.status'),
+        key: 'status',
+        sortable: true,
+        value: (item) =>
+          getSessionStatus(item.scheduledAt, item.lifecycleStatus).status,
+      })
 
-        baseHeaders.push({
-          title: t('common.table.sessionDate'),
-          key: 'scheduledAt',
-          sortable: true,
-          value: (item) => toSortableTimestamp(item.scheduledAt),
-        })
-      }
+      baseHeaders.push({
+        title: t('common.table.sessionDate'),
+        key: 'scheduledAt',
+        sortable: true,
+        value: (item) => toSortableTimestamp(item.scheduledAt),
+      })
     }
 
     if (

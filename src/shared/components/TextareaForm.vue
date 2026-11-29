@@ -20,14 +20,12 @@
         <v-card-text>
           <QuillEditor
             ref="quillRef"
-            v-model:content="value"
+            v-model:content="editorContent"
             content-type="html"
-            theme="snow"
-            :toolbar="toolbarOptions"
-            :read-only="props.readonly"
-            :placeholder="t('common.enterTextHere')"
-            :class="['editor-container', { 'editor-readonly': props.readonly }]"
-            @ready="applyReadonlyAttributes"
+            :enable="!editorReadonly"
+            :options="editorOptions"
+            :class="['editor-container', { 'editor-readonly': editorReadonly }]"
+            @ready="onEditorReady"
           />
         </v-card-text>
       </v-card>
@@ -42,29 +40,54 @@ import { QuillEditor } from '@vueup/vue-quill'
 
 const { t } = useI18n()
 
-const value = defineModel({ type: String, default: '' })
+const value = defineModel({ type: [String, Object], default: '' })
 const emit = defineEmits(['update:value'])
 const quillRef = ref(null)
+let quill = null
 
-// El modelo puede llegar siendo un objeto (p. ej. datos antiguos guardados
-// como Delta de Quill: { ops: [...] }). QuillEditor espera un string con
-// content-type="html" y revienta ("delta.slice is not a function") si no lo es.
-watch(
-  value,
-  (newValue) => {
-    if (typeof newValue !== 'string') {
-      value.value =
-        newValue && Array.isArray(newValue.ops)
-          ? newValue.ops
-              .map((op) => (typeof op.insert === 'string' ? op.insert : ''))
-              .join('')
-          : ''
-      return
-    }
-    emit('update:value', newValue)
+const editorContent = computed({
+  get: () => (typeof value.value === 'string' ? value.value : ''),
+  set: (html) => {
+    value.value = html
   },
-  { immediate: true },
-)
+})
+
+const convertLegacyDelta = () => {
+  if (typeof value.value === 'string') return
+  if (
+    !value.value ||
+    !Array.isArray(value.value.ops) ||
+    value.value.ops.some(
+      (op) =>
+        !op ||
+        typeof op !== 'object' ||
+        !Object.hasOwn(op, 'insert') ||
+        (typeof op.insert !== 'string' &&
+          (typeof op.insert !== 'object' || op.insert === null)) ||
+        Object.hasOwn(op, 'retain') ||
+        Object.hasOwn(op, 'delete'),
+    )
+  ) {
+    throw new TypeError('Invalid rich-text content: expected HTML or a Delta')
+  }
+  if (!quill) return
+
+  quill.setContents(value.value.ops, 'silent')
+  value.value = quill.root.innerHTML
+}
+
+const onEditorReady = (editor) => {
+  quill = editor
+  convertLegacyDelta()
+}
+
+watch(value, (newValue) => {
+  if (typeof newValue === 'string') {
+    emit('update:value', newValue)
+  } else {
+    convertLegacyDelta()
+  }
+})
 
 const props = defineProps({
   title: {
@@ -81,24 +104,33 @@ const props = defineProps({
   },
 })
 
-const toolbarOptions = computed(() =>
-  props.readonly
-    ? false
-    : [
-        ['bold', 'italic', 'underline'],
-        [{ list: 'ordered' }, { list: 'bullet' }],
-        ['link'],
-        ['clean'],
-      ],
+const editorReadonly = computed(
+  () => props.readonly || typeof value.value !== 'string',
 )
+
+const editorOptions = computed(() => ({
+  theme: 'snow',
+  readOnly: editorReadonly.value,
+  placeholder: t('common.enterTextHere'),
+  modules: {
+    toolbar: props.readonly
+      ? false
+      : [
+          ['bold', 'italic', 'underline'],
+          [{ list: 'ordered' }, { list: 'bullet' }],
+          ['link'],
+          ['clean'],
+        ],
+  },
+}))
 
 const applyReadonlyAttributes = async () => {
   await nextTick()
-  const container = quillRef.value?.getEditor?.()
-  const editor = container?.querySelector?.('.ql-editor')
+  const root = quillRef.value?.$el || quillRef.value
+  const editor = root?.querySelector?.('.ql-editor')
   if (!editor) return
 
-  if (props.readonly) {
+  if (editorReadonly.value) {
     editor.setAttribute('contenteditable', 'false')
     editor.setAttribute('tabindex', '-1')
   } else {
@@ -107,12 +139,9 @@ const applyReadonlyAttributes = async () => {
   }
 }
 
-watch(
-  () => props.readonly,
-  () => {
-    applyReadonlyAttributes()
-  },
-)
+watch(editorReadonly, () => {
+  applyReadonlyAttributes()
+})
 
 onMounted(() => {
   applyReadonlyAttributes()

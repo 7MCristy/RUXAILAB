@@ -61,19 +61,21 @@ export default class AnswerController extends Controller {
       return null
     }
 
-    userToUpdate.myAnswers[`${payload.testDocId}`] = {
-      ...currentAnswer,
-      ...payload.data,
-    }
-    return userController.update(userToUpdate.id, userToUpdate.toFirestore())
+    return userController.update(userToUpdate.id, {
+      [`myAnswers.${payload.testDocId}`]: {
+        ...currentAnswer,
+        ...payload.data,
+      },
+    })
   }
 
   async removeUserAnswer(payload) {
     const userToUpdate = await userController.getById(payload.cooperatorId)
 
     // Remove it from user
-    delete userToUpdate.myAnswers[`${payload.testDocId}`]
-    return userController.update(userToUpdate.id, userToUpdate.toFirestore())
+    return userController.update(userToUpdate.id, {
+      [`myAnswers.${payload.testDocId}`]: this.getDeleteField(),
+    })
   }
 
   async saveTestAnswer(payload, answersDocId, testType) {
@@ -153,6 +155,41 @@ export default class AnswerController extends Controller {
     const fieldPath = `taskAnswers.${userDocId}.tasks.${taskId}.markers`
     return super.update(COLLECTION, answersDocId, {
       [fieldPath]: arrayRemove(marker),
+    })
+  }
+
+  // Firestore can't apply arrayUnion and arrayRemove to the same field in one
+  // write. Adding first means a failed second write leaves a duplicate rather
+  // than losing the annotation.
+  async updateTaskMarker({
+    answersDocId,
+    userDocId,
+    taskId,
+    previous,
+    marker,
+  }) {
+    await this.addTaskMarker({ answersDocId, userDocId, taskId, marker })
+    return this.removeTaskMarker({
+      answersDocId,
+      userDocId,
+      taskId,
+      marker: previous,
+    })
+  }
+
+  async updateTaskSegment({
+    answersDocId,
+    userDocId,
+    taskId,
+    previous,
+    segment,
+  }) {
+    await this.addTaskSegment({ answersDocId, userDocId, taskId, segment })
+    return this.removeTaskSegment({
+      answersDocId,
+      userDocId,
+      taskId,
+      segment: previous,
     })
   }
 

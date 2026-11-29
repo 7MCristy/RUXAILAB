@@ -7,13 +7,19 @@
         :class="{ 'welcome-centered': localStep === 0 }"
       >
         <template v-if="localStep === 0">
+          <StudyTypeBadges
+            v-if="study"
+            :test="study"
+            color="primary"
+            class="justify-center mb-4"
+          />
           <h2 class="split welcome-title text-h4 mb-4 text-primary">
             {{ $t('UserTestView.WelcomeStep.welcome') }}
           </h2>
           <div
             v-if="welcomeMessage"
+            v-safe-html="welcomeMessage"
             class="split welcome-body text-h6 mb-6 text-grey-darken-3"
-            v-html="welcomeMessage"
           ></div>
           <p v-else class="split welcome-body text-h6 mb-6 text-grey-darken-3">
             {{ $t('UserTestView.WelcomeStep.description') }}
@@ -24,7 +30,7 @@
             size="large"
             @click="localStep = 1"
           >
-            How does this test work?
+            {{ $t('UserTestView.WelcomeStep.howItWorks') }}
           </v-btn>
         </template>
 
@@ -60,7 +66,7 @@
               <v-stepper-item
                 v-if="hasEyeTracking"
                 :value="hasPreTest ? 3 : 2"
-                title="Calibration"
+                :title="$t('UserTestView.stepper.calibration')"
               />
               <v-divider v-if="hasEyeTracking" />
               <v-stepper-item
@@ -111,7 +117,9 @@
             v-else
             :items="[
               $t('UserTestView.WelcomeStep.steps.consent'),
-              ...(hasEyeTracking ? ['Calibration'] : []),
+              ...(hasEyeTracking
+                ? [$t('UserTestView.stepper.calibration')]
+                : []),
               $t('UserTestView.WelcomeStep.steps.preQuestions'),
               $t('UserTestView.WelcomeStep.steps.tasks'),
               $t('UserTestView.WelcomeStep.steps.postQuestions'),
@@ -139,12 +147,14 @@
 
 <script setup>
 import ShowInfo from '@/shared/components/ShowInfo.vue'
+import StudyTypeBadges from '@/shared/components/StudyTypeBadges.vue'
 import { VStepperVertical } from 'vuetify/labs/VStepperVertical'
 import { computed, onMounted, onBeforeUnmount, nextTick, ref, watch } from 'vue'
 import { useDisplay } from 'vuetify'
 import { animateWelcomeText } from '@/shared/utils/animations'
 
 const props = defineProps({
+  study: { type: Object, default: null },
   stepperValue: { type: Number, required: true },
   welcomeMessage: { type: String, default: '' },
   hasEyeTracking: { type: Boolean, default: false },

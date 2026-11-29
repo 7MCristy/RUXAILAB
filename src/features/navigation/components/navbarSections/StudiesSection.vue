@@ -195,13 +195,18 @@ import List from '@/shared/components/tables/ListComponent.vue'
 import {
   getMethodManagerView,
   getMethodOptions,
-  METHOD_DEFINITIONS,
   METHOD_STATUSES,
   STUDY_TYPES,
+  studyMatchesMethod,
   USER_STUDY_SUBTYPES,
 } from '@/shared/constants/methodDefinitions'
 import { matchesSearch } from '@/shared/utils/searchUtils'
-import { STUDY_ROLE } from '@/shared/utils/studyAccessPolicy'
+import {
+  getTestViewPath,
+  hasStudyCapability,
+  STUDY_CAPABILITY,
+  STUDY_ROLE,
+} from '@/shared/utils/studyAccessPolicy'
 import { showInfo } from '@/shared/utils/toast'
 
 // ===== Setup =====
@@ -298,27 +303,7 @@ const filteredTests = computed(() => {
     const matchesSearchQuery = matchesSearch(title, query)
 
     // 🔹 Method
-    let matchesMethod = true
-    if (test.testType) {
-      const method = selectedMethodFilter.value
-      const testType = test.testType
-      const subType = test.subType
-
-      matchesMethod =
-        method === 'all' ||
-        (method === METHOD_DEFINITIONS.HEURISTICS.id &&
-          testType === STUDY_TYPES.HEURISTIC) ||
-        (method === METHOD_DEFINITIONS.USER_UNMODERATED.id &&
-          testType === STUDY_TYPES.USER &&
-          subType === USER_STUDY_SUBTYPES.UNMODERATED) ||
-        (method === METHOD_DEFINITIONS.USER_MODERATED.id &&
-          testType === STUDY_TYPES.USER &&
-          subType === USER_STUDY_SUBTYPES.MODERATED) ||
-        (method === METHOD_DEFINITIONS.CARD_SORTING.id &&
-          testType === STUDY_TYPES.CARD_SORTING) ||
-        (method === 'MANUAL' && testType === 'MANUAL') ||
-        (method === 'AUTOMATIC' && testType === 'AUTOMATIC')
-    }
+    const matchesMethod = studyMatchesMethod(test, selectedMethodFilter.value)
 
     // 🟩 Status
     const matchesStatus =
@@ -386,8 +371,13 @@ const goTo = (test) => {
   const userId = user.value?.id
   const studyId = test.id
   const userRole = test.studyRoleMap?.[userId]
+  const hasStaffDashboard = hasStudyCapability(
+    test,
+    user.value,
+    STUDY_CAPABILITY.DASHBOARD_VIEW,
+  )
 
-  if (userRole === STUDY_ROLE.USER) {
+  if (userRole === STUDY_ROLE.USER && !hasStaffDashboard) {
     if (
       test.testType == STUDY_TYPES.USER &&
       test.subType == USER_STUDY_SUBTYPES.MODERATED
@@ -395,7 +385,7 @@ const goTo = (test) => {
       showInfo(t('UserTestView.messages.useSessionLink'))
       return
     } else {
-      router.push(`/testview/${studyId}/${userId}`)
+      router.push(getTestViewPath(test, studyId, userId))
       return
     }
   }

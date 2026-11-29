@@ -195,6 +195,36 @@ export function buildDendrogramTree(cardTitles, submittedAnswers) {
   return clusters[0]
 }
 
+export function cutDendrogramTree(tree, maxDistance) {
+  if (!tree) return []
+
+  const groups = []
+  const collectLeaves = (node) => {
+    if (!node.left && !node.right) return [node.label]
+    return [
+      ...(node.left ? collectLeaves(node.left) : []),
+      ...(node.right ? collectLeaves(node.right) : []),
+    ]
+  }
+  const visit = (node) => {
+    if (!node.left && !node.right) {
+      groups.push([node.label])
+      return
+    }
+
+    if (node.height <= maxDistance) {
+      groups.push(collectLeaves(node))
+      return
+    }
+
+    if (node.left) visit(node.left)
+    if (node.right) visit(node.right)
+  }
+
+  visit(tree)
+  return groups
+}
+
 /**
  * Assign leaf order (depth-first) and compute SVG layout coordinates.
  * Horizontal dendrogram: x = distance from similarity, y = leaf index.
@@ -208,6 +238,7 @@ export function layoutDendrogram(tree, options = {}) {
     paddingBottom = 48,
     paddingLeft = 12,
     paddingRight = 32,
+    maxDistance,
   } = options
 
   if (!tree) {
@@ -238,7 +269,7 @@ export function layoutDendrogram(tree, options = {}) {
     leaf._y = paddingTop + i * leafGap
   })
 
-  const maxHeight = Math.max(tree.height || 0, 0.0001)
+  const maxHeight = Math.max(maxDistance ?? tree.height ?? 0, 0.0001)
   const plotOriginX = paddingLeft + labelWidth
 
   const assignCoords = (node) => {
@@ -302,6 +333,96 @@ export function layoutDendrogram(tree, options = {}) {
     plotOriginX,
     heightScale,
   }
+}
+
+const DENDROGRAM_GROUP_COLORS = [
+  '#006b9c',
+  '#a33b00',
+  '#24733b',
+  '#973c80',
+  '#855a00',
+  '#5147a1',
+  '#00746f',
+  '#a23346',
+]
+
+export function getDendrogramGroupColor(index) {
+  if (index < DENDROGRAM_GROUP_COLORS.length) {
+    return DENDROGRAM_GROUP_COLORS[index]
+  }
+
+  const hue = (index * 137.508) % 360
+  const chroma = 0.6
+  const intermediate = chroma * (1 - Math.abs(((hue / 60) % 2) - 1))
+  const channels =
+    hue < 60
+      ? [chroma, intermediate, 0]
+      : hue < 120
+        ? [intermediate, chroma, 0]
+        : hue < 180
+          ? [0, chroma, intermediate]
+          : hue < 240
+            ? [0, intermediate, chroma]
+            : hue < 300
+              ? [intermediate, 0, chroma]
+              : [chroma, 0, intermediate]
+  return `#${channels
+    .map((channel) =>
+      Math.round(channel * 255)
+        .toString(16)
+        .padStart(2, '0'),
+    )
+    .join('')}`
+}
+
+export function colorDendrogramLayout(layout, groups, cutLineX) {
+  const neutralColor = '#767676'
+  let leafIndex = 0
+  // The cut and layout both traverse leaves in depth-first order.
+  const ranges = groups.map((group, index) => {
+    const first = leafIndex
+    leafIndex += group.length
+    return {
+      firstY: layout.nodes[first].y,
+      lastY: layout.nodes[leafIndex - 1].y,
+      color: getDendrogramGroupColor(index),
+    }
+  })
+  const colorAt = (y) =>
+    ranges.find((range) => y >= range.firstY && y <= range.lastY)?.color
+
+  const nodes = layout.nodes.map((node) => ({
+    ...node,
+    color: colorAt(node.y),
+  }))
+  const links = layout.links.flatMap((link) => {
+    const color = colorAt(link.y1)
+    if (link.type === 'h' && link.x1 < cutLineX && link.x2 > cutLineX) {
+      return [
+        { ...link, x2: cutLineX, color },
+        { ...link, x1: cutLineX, color: neutralColor },
+      ]
+    }
+    return [{ ...link, color: link.x2 <= cutLineX ? color : neutralColor }]
+  })
+
+  return { nodes, links }
+}
+
+/**
+ * Format duration in seconds to a human-readable string (e.g., "45s", "2m 30s", "1h 5m").
+ */
+export function formatDuration(seconds) {
+  if (seconds == null || isNaN(seconds) || seconds < 0) return '—'
+  const total = Math.round(Number(seconds))
+  const h = Math.floor(total / 3600)
+  const m = Math.floor((total % 3600) / 60)
+  const s = total % 60
+  if (h > 0) {
+    return `${h}h ${m}m`
+  }
+  if (m === 0) return `${s}s`
+  return `${m}m ${s}s`
 }
 
 export { UNASSIGNED_KEY }

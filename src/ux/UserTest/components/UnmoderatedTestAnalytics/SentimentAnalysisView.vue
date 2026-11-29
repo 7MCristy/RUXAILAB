@@ -93,7 +93,27 @@
           {{ loadError }}
         </v-alert>
 
-        <div v-if="loading || userMetricsLoading" class="mb-4">
+        <v-alert
+          v-if="queuedNotice"
+          type="success"
+          variant="tonal"
+          class="mb-4"
+        >
+          <div class="d-flex align-center justify-space-between flex-wrap ga-3">
+            <span>{{ $t('analytics.queuedNotice') }}</span>
+            <v-btn
+              v-if="dashboardTo"
+              color="primary"
+              size="small"
+              variant="text"
+              :to="dashboardTo"
+            >
+              {{ $t('analytics.queuePending.openDashboard') }}
+            </v-btn>
+          </div>
+        </v-alert>
+
+        <div v-if="loading || userMetricsLoading || !queueReady" class="mb-4">
           <v-row dense class="mb-4">
             <v-col
               v-for="n in 4"
@@ -108,168 +128,209 @@
           <v-skeleton-loader type="article, table" />
         </div>
 
+        <AnalysisQueueLoading
+          v-else-if="visibleQueuePending && pendingSentiment.total === 0"
+          class="mb-4"
+        />
+
         <template v-else>
-          <v-card
-            v-if="!hasAnalyticsData"
-            class="mb-4 pa-6 text-center analytics-empty-card"
-            variant="outlined"
+        <v-alert
+          v-if="showPendingAnalysisNotice"
+          type="info"
+          variant="tonal"
+          class="mb-4"
+        >
+          <div class="d-flex align-center justify-space-between flex-wrap ga-3">
+            <span>{{ $t('analytics.sentiment.pendingAnalysis') }}</span>
+            <v-btn
+              color="primary"
+              size="small"
+              prepend-icon="mdi-play"
+              :loading="runningAll"
+              :disabled="runningAll"
+              @click="runAllAnalyses({ onlyMissing: true })"
+            >
+              {{ $t('analytics.sentiment.runAll') }}
+            </v-btn>
+          </div>
+        </v-alert>
+
+        <v-card
+          v-if="!hasAnalyticsData"
+          class="mb-4 pa-6 text-center analytics-empty-card"
+          variant="outlined"
+        >
+          <h4 class="text-h6 font-weight-medium mb-2">
+            {{ $t('analytics.sentiment.emptyTitle') }}
+          </h4>
+          <p class="text-body-2 text-medium-emphasis mb-0">
+            {{ emptyDashboardMessage }}
+          </p>
+          <v-btn
+            v-if="showRunAllAnalysisButton"
+            color="primary"
+            class="mt-4"
+            prepend-icon="mdi-play"
+            :loading="runningAll"
+            :disabled="runningAll"
+            @click="runAllAnalyses({ onlyMissing: true })"
           >
-            <h4 class="text-h6 font-weight-medium mb-2">
-              {{ $t('analytics.sentiment.emptyTitle') }}
-            </h4>
-            <p class="text-body-2 text-medium-emphasis mb-0">
-              {{ emptyDashboardMessage }}
-            </p>
-          </v-card>
+            {{ $t('analytics.sentiment.runAll') }}
+          </v-btn>
+        </v-card>
 
           <div :class="{ 'analytics-disabled': !hasAnalyticsData }">
-          <v-row dense class="mb-4">
-            <v-col
-              v-for="card in summaryHighlights"
-              :key="card.id"
-              cols="12"
-              sm="6"
-              :md="summaryColMd"
-            >
-              <UxMetricCard
-                :value="card.metric"
-                :label="card.title"
-                :color="card.color"
-                :icon="card.icon"
-                :description="card.description"
-                :progress="card.progress"
-                :disabled="!hasAnalyticsData"
+            <v-row dense class="mb-4">
+              <v-col
+                v-for="card in summaryHighlights"
+                :key="card.id"
+                cols="12"
+                sm="6"
+                :md="summaryColMd"
               >
-                <template #value>
-                  <div
-                    class="summary-highlight-value mb-2"
-                    :class="card.valueClass"
-                  >
-                    {{ card.value }}
-                  </div>
-                  <div
-                    class="summary-highlight-metric"
-                    :class="card.metricClass"
-                  >
-                    {{ card.metric }}
-                  </div>
-                </template>
+                <UxMetricCard
+                  :value="card.metric"
+                  :label="card.title"
+                  :color="card.color"
+                  :icon="card.icon"
+                  :description="card.description"
+                  :progress="card.progress"
+                  :disabled="!hasAnalyticsData"
+                >
+                  <template #value>
+                    <div
+                      class="summary-highlight-value mb-2"
+                      :class="card.valueClass"
+                    >
+                      {{ card.value }}
+                    </div>
+                    <div
+                      class="summary-highlight-metric"
+                      :class="card.metricClass"
+                    >
+                      {{ card.metric }}
+                    </div>
+                  </template>
 
-                <template #label>
-                  <span
-                    class="text-overline font-weight-bold text-medium-emphasis"
-                  >
-                    {{ card.title }}
-                  </span>
-                </template>
-                <template #description>
-                  <span class="kpi-description-clamp">
-                    {{ card.description }}
-                  </span>
-                </template>
-              </UxMetricCard>
-            </v-col>
-          </v-row>
+                  <template #label>
+                    <span
+                      class="text-overline font-weight-bold text-medium-emphasis"
+                    >
+                      {{ card.title }}
+                    </span>
+                  </template>
+                  <template #description>
+                    <span class="kpi-description-clamp">
+                      {{ card.description }}
+                    </span>
+                  </template>
+                </UxMetricCard>
+              </v-col>
+            </v-row>
 
-          <div class="mb-4 px-2">
-            <h3 class="text-h4 font-weight-bold text-on-surface mb-2">
-              {{ $t('analytics.sentiment.overviewTitle') }}
-            </h3>
-            <p class="text-body-1 text-medium-emphasis mb-0">
-              {{ $t('analytics.sentiment.overviewSubtitle') }}
-            </p>
-          </div>
-
-          <v-row dense class="mb-4">
-            <v-col
-              v-if="showFacialSignal"
-              cols="12"
-              :md="showSingleSignal ? 12 : 6"
-            >
-              <SelectionPieChart
-                :question-title="$t('analytics.sentiment.facialSentiment')"
-                :options="sentimentOptions"
-                :option-labels="sentimentOptionLabels"
-                :counts="facialSentimentCounts"
-                canvas-id="facial-sentiment-chart"
-                :chart-colors="sentimentChartColors"
-                :values-are-percentages="true"
-                :is-empty="!hasFacialPieData"
-                :empty-label="$t('analytics.sentiment.noData')"
-                :disabled="!hasAnalyticsData"
-              />
-            </v-col>
-
-            <v-col
-              v-if="showTextSignal"
-              cols="12"
-              :md="showSingleSignal ? 12 : 6"
-            >
-              <SelectionPieChart
-                :question-title="$t('analytics.sentiment.textSentiment')"
-                :options="sentimentOptions"
-                :option-labels="sentimentOptionLabels"
-                :counts="textSentimentCounts"
-                canvas-id="text-sentiment-chart"
-                :chart-colors="sentimentChartColors"
-                :values-are-percentages="true"
-                :is-empty="!hasTextPieData"
-                :empty-label="$t('analytics.sentiment.noData')"
-                :disabled="!hasAnalyticsData"
-              />
-            </v-col>
-          </v-row>
-
-          <v-card elevation="2" style="border-radius: 12px" class="mb-4 pa-6">
-            <div class="mb-4 d-flex justify-space-between align-center">
-              <h4 class="font-weight-bold mb-2">
-                <v-icon start color="primary">mdi-table</v-icon>
-                {{ $t('analytics.sentiment.byTask') }}
-              </h4>
+            <div class="mb-4 px-2">
+              <h3 class="text-h4 font-weight-bold text-on-surface mb-2">
+                {{ $t('analytics.sentiment.overviewTitle') }}
+              </h3>
+              <p class="text-body-1 text-medium-emphasis mb-0">
+                {{ $t('analytics.sentiment.overviewSubtitle') }}
+              </p>
             </div>
 
-            <v-data-table
-              :headers="visibleTaskSentimentHeaders"
-              :items="filteredSentimentByTask"
-              :items-per-page="10"
-              class="elevation-0"
-            >
-              <template #no-data>
-                <div
-                  v-if="hasAnalyticsData"
-                  class="text-medium-emphasis pa-4"
-                >
-                  {{ emptyTaskTableMessage }}
-                </div>
-              </template>
-              <template #item.task="{ item }">
-                <div class="font-weight-medium">
-                  {{ $t('analytics.sentiment.taskNumber', { number: item.number }) }}
-                </div>
-                <div class="text-body-2 text-medium-emphasis">
-                  {{ item.name }}
-                </div>
-              </template>
-
-              <template #item.facial="{ item }">
-                <SentimentStackCell
-                  :has-data="item.hasFacialData"
-                  :positive="item.facialPositive"
-                  :neutral="item.facialNeutral"
-                  :negative="item.facialNegative"
+            <v-row dense class="mb-4">
+              <v-col
+                v-if="showFacialSignal"
+                cols="12"
+                :md="showSingleSignal ? 12 : 6"
+              >
+                <SelectionPieChart
+                  :question-title="$t('analytics.sentiment.facialSentiment')"
+                  :options="sentimentOptions"
+                  :option-labels="sentimentOptionLabels"
+                  :counts="facialSentimentCounts"
+                  canvas-id="facial-sentiment-chart"
+                  :chart-colors="sentimentChartColors"
+                  :values-are-percentages="true"
+                  :is-empty="!hasFacialPieData"
+                  :empty-label="$t('analytics.sentiment.noData')"
+                  :disabled="!hasAnalyticsData"
                 />
-              </template>
+              </v-col>
 
-              <template #item.text="{ item }">
-                <SentimentStackCell
-                  :has-data="item.hasTextData"
-                  :positive="item.textPositive"
-                  :neutral="item.textNeutral"
-                  :negative="item.textNegative"
+              <v-col
+                v-if="showTextSignal"
+                cols="12"
+                :md="showSingleSignal ? 12 : 6"
+              >
+                <SelectionPieChart
+                  :question-title="$t('analytics.sentiment.textSentiment')"
+                  :options="sentimentOptions"
+                  :option-labels="sentimentOptionLabels"
+                  :counts="textSentimentCounts"
+                  canvas-id="text-sentiment-chart"
+                  :chart-colors="sentimentChartColors"
+                  :values-are-percentages="true"
+                  :is-empty="!hasTextPieData"
+                  :empty-label="$t('analytics.sentiment.noData')"
+                  :disabled="!hasAnalyticsData"
                 />
-              </template>
-            </v-data-table>
-          </v-card>
+              </v-col>
+            </v-row>
+
+            <v-card elevation="2" style="border-radius: 12px" class="mb-4 pa-6">
+              <div class="mb-4 d-flex justify-space-between align-center">
+                <h4 class="font-weight-bold mb-2">
+                  <v-icon start color="primary">mdi-table</v-icon>
+                  {{ $t('analytics.sentiment.byTask') }}
+                </h4>
+              </div>
+
+              <v-data-table
+                :headers="visibleTaskSentimentHeaders"
+                :items="filteredSentimentByTask"
+                :items-per-page="10"
+                class="elevation-0"
+              >
+                <template #no-data>
+                  <div
+                    v-if="hasAnalyticsData"
+                    class="text-medium-emphasis pa-4"
+                  >
+                    {{ emptyTaskTableMessage }}
+                  </div>
+                </template>
+                <template #item.task="{ item }">
+                  <div class="font-weight-medium">
+                    {{
+                      $t('analytics.sentiment.taskNumber', {
+                        number: item.number,
+                      })
+                    }}
+                  </div>
+                  <div class="text-body-2 text-medium-emphasis">
+                    {{ item.name }}
+                  </div>
+                </template>
+
+                <template #item.facial="{ item }">
+                  <SentimentStackCell
+                    :has-data="item.hasFacialData"
+                    :positive="item.facialPositive"
+                    :neutral="item.facialNeutral"
+                    :negative="item.facialNegative"
+                  />
+                </template>
+
+                <template #item.text="{ item }">
+                  <SentimentStackCell
+                    :has-data="item.hasTextData"
+                    :positive="item.textPositive"
+                    :neutral="item.textNeutral"
+                    :negative="item.textNegative"
+                  />
+                </template>
+              </v-data-table>
+            </v-card>
           </div>
         </template>
       </div>
@@ -291,6 +352,11 @@ import SentimentStackCell from '@/ux/UserTest/components/sentimentAnalysis/Senti
 import UxMetricCard from '@/ux/UserTest/components/answers/UxMetricCard.vue'
 import SelectionPieChart from '@/shared/components/charts/SelectionPieChart.vue'
 import SentimentAnalyticsController from '@/ai/sentiment/SentimentAnalyticsController'
+import AnalysisQueueLoading from '@/ux/UserTest/components/manager/AnalysisQueueLoading.vue'
+import {
+  useReloadWhenQueueSettles,
+  useStudyAnalysisQueue,
+} from '@/app/services/jobs/useStudyAnalysisQueue'
 import {
   aggregateSentimentContributions,
   bucketHasData,
@@ -305,6 +371,11 @@ import {
   USER_STUDY_SUBTYPES,
   normalizeStudyType,
 } from '@/shared/constants/methodDefinitions'
+import {
+  countPendingSentiment,
+  listPendingSentiment,
+} from '@/app/services/jobs/pendingAnalysis'
+import { runPendingSentimentAnalyses } from '@/app/services/sentiment/runPendingSentimentAnalyses'
 
 const ALL_TASKS = 'all'
 const ALL_USERS = 'all'
@@ -322,11 +393,29 @@ const { t } = useI18n()
 const analyticsController = new SentimentAnalyticsController()
 
 const testDocument = computed(() => store.getters.test)
+const {
+  jobs: queueJobs,
+  ready: queueReady,
+  pending: queuePending,
+} = useStudyAnalysisQueue(computed(() => testDocument.value?.id || null))
+const optimisticJobs = ref([])
+const queuedNotice = ref(false)
+const analysisJobs = computed(() => [
+  ...queueJobs.value,
+  ...optimisticJobs.value,
+])
+const dashboardTo = computed(() => {
+  const test = testDocument.value
+  if (!test?.id) return null
+  const kind =
+    test.subType === USER_STUDY_SUBTYPES.MODERATED ? 'moderated' : 'unmoderated'
+  return `/userTest/${kind}/dashboard/${test.id}`
+})
 const visibleUserAnswers = computed(
   () => store.getters.visibleUserAnswers || {},
 )
 const testAnswerDocument = computed(
-  () => store.state.Answer.testAnswerDocument || {},
+  () => store.getters.testAnswerDocument || {},
 )
 
 const isUserStudy = computed(() => {
@@ -350,9 +439,11 @@ const selectedSignalFilter = ref(ALL_SIGNALS)
 const selectedUserFilter = ref(ALL_USERS)
 
 const loading = ref(false)
+const runningAll = ref(false)
 const userMetricsLoading = ref(false)
 const loadError = ref(null)
 const aggregatedAnalytics = ref(null)
+const sentimentContributions = ref([])
 const userSentimentDocs = ref([])
 let userSentimentRequestToken = 0
 
@@ -715,6 +806,34 @@ const filteredSentimentByTask = computed(() => {
   })
 })
 
+const sentimentCoverage = computed(() => {
+  const coverage = new Map()
+  for (const item of sentimentContributions.value) {
+    if (!item?.userDocId || item.taskId == null) continue
+    coverage.set(`${item.userDocId}|${item.taskId}`, item)
+  }
+  return coverage
+})
+
+const pendingSentiment = computed(() =>
+  countPendingSentiment({
+    userAnswers: visibleUserAnswers.value,
+    coverage: sentimentCoverage.value,
+    jobs: analysisJobs.value,
+    userDocId: selectedUserFilter.value,
+    taskId: selectedTaskFilter.value,
+    signal: selectedSignalFilter.value,
+  }),
+)
+
+const showRunAllAnalysisButton = computed(
+  () => !hasActiveFilters.value && pendingSentiment.value.total > 0,
+)
+
+const showPendingAnalysisNotice = computed(
+  () => hasAnalyticsData.value && pendingSentiment.value.total > 0,
+)
+
 const emptyDashboardMessage = computed(() => {
   if (recordingTaskRows.value.length === 0) {
     return t('analytics.sentiment.emptyNoRecordingTasks')
@@ -755,11 +874,12 @@ const visibleTaskSentimentHeaders = computed(() => {
   return taskSentimentHeaders.value
 })
 
-const showFacialSignal = computed(
-  () => selectedSignalFilter.value !== 'text',
-)
-const showTextSignal = computed(
-  () => selectedSignalFilter.value !== 'facial',
+const showFacialSignal = computed(() => selectedSignalFilter.value !== 'text')
+const showTextSignal = computed(() => selectedSignalFilter.value !== 'facial')
+const visibleQueuePending = computed(
+  () =>
+    (showFacialSignal.value && queuePending.value.facial) ||
+    (showTextSignal.value && queuePending.value.text),
 )
 const showSingleSignal = computed(
   () =>
@@ -767,9 +887,63 @@ const showSingleSignal = computed(
     selectedSignalFilter.value === 'text',
 )
 
+const runAllAnalyses = async (options = {}) => {
+  if (runningAll.value || !answersDocId.value) return
+  const items = listPendingSentiment({
+    userAnswers: visibleUserAnswers.value,
+    coverage: sentimentCoverage.value,
+    jobs: analysisJobs.value,
+    userDocId: selectedUserFilter.value,
+    taskId: selectedTaskFilter.value,
+    signal: selectedSignalFilter.value,
+    onlyMissing: options.onlyMissing === true,
+  })
+  if (items.length === 0) return
+
+  runningAll.value = true
+  loadError.value = null
+  try {
+    const result = await runPendingSentimentAnalyses({
+      answersDocId: answersDocId.value,
+      studyId: testDocument.value?.id || undefined,
+      items,
+    })
+    if (result.queued > 0) {
+      queuedNotice.value = true
+      if (result.failed === 0) {
+        optimisticJobs.value = [
+          ...optimisticJobs.value,
+          ...items.map((item) => ({
+            type: item.type,
+            userDocId: item.userDocId,
+            taskId: item.taskId,
+            status: 'queued',
+          })),
+        ]
+      }
+    }
+    if (result.failed > 0) {
+      const detail = (result.failures || [])
+        .map((failure) => failure.message)
+        .filter(Boolean)
+        .join(' ')
+      loadError.value = detail
+        ? `${t('analytics.sentiment.runAllPartialError')} ${detail}`
+        : t('analytics.sentiment.runAllPartialError')
+    }
+  } catch (error) {
+    console.error('Failed to enqueue sentiment analyses:', error)
+    loadError.value =
+      error?.message || t('analytics.sentiment.runAllError')
+  } finally {
+    runningAll.value = false
+  }
+}
+
 const loadAggregatedAnalytics = async () => {
   if (!answersDocId.value) {
     aggregatedAnalytics.value = null
+    sentimentContributions.value = []
     return
   }
 
@@ -777,13 +951,17 @@ const loadAggregatedAnalytics = async () => {
   loadError.value = null
 
   try {
-    aggregatedAnalytics.value = await analyticsController.getByAnswersDocId(
-      answersDocId.value,
-    )
+    const [analytics, contributions] = await Promise.all([
+      analyticsController.getByAnswersDocId(answersDocId.value),
+      analyticsController.listByAnswersDocId(answersDocId.value),
+    ])
+    aggregatedAnalytics.value = analytics
+    sentimentContributions.value = contributions
   } catch (error) {
     console.error('Failed to load sentiment analytics:', error)
     loadError.value = t('analytics.sentiment.loadError')
     aggregatedAnalytics.value = null
+    sentimentContributions.value = []
   } finally {
     loading.value = false
   }
@@ -859,6 +1037,13 @@ const loadUserSentimentDocs = async (userDocId) => {
     }
   }
 }
+
+useReloadWhenQueueSettles(visibleQueuePending, async () => {
+  await loadAggregatedAnalytics()
+  if (selectedUserFilter.value !== ALL_USERS) {
+    await loadUserSentimentDocs(selectedUserFilter.value)
+  }
+})
 
 watch(answersDocId, async () => {
   await loadAggregatedAnalytics()

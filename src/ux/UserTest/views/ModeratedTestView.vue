@@ -21,11 +21,14 @@
         <SessionBackdropMark position="absolute" />
         <v-col md="8" class="ma-5 pa-5">
           <img
-            src="@/assets/logo_full_white.png"
+            src="@/assets/logo_full_white.svg"
             alt="RUXAILAB"
             class="mb-10"
             style="max-width: 300px"
           />
+          <div class="mb-3">
+            <StudyTypeBadges :test="test" color="white" />
+          </div>
           <h1 class="text-h2 font-weight-bold text-white">
             {{ test.testTitle }}
           </h1>
@@ -436,6 +439,7 @@
             <PreTasksStep
               v-if="globalIndex === 3 && taskIndex === 0"
               :num-tasks="test?.testStructure?.userTasks?.length || 0"
+              :has-recording="hasRecording"
               @start-tasks="handleStartTasks"
             />
 
@@ -600,23 +604,32 @@
 </template>
 
 <script setup>
-import { ref as dbRef, onValue, update, get, remove } from 'firebase/database'
+import StudyTypeBadges from '@/shared/components/StudyTypeBadges.vue'
+import {
+  ref as dbRef,
+  onValue,
+  onDisconnect,
+  serverTimestamp,
+  update,
+  get,
+  remove,
+} from 'firebase/database'
 import { database } from '@/app/plugins/firebase/index'
 import { ref, computed, watch, onMounted, reactive, watchEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { useStore } from 'vuex'
 import { onBeforeUnmount } from 'vue'
-import ConsentStep from '@/ux/UserTest/components/steps/ConsentStep.vue'
+import ConsentStep from '@/shared/components/steps/ConsentStep.vue'
 import WelcomeStep from '@/ux/UserTest/components/steps/WelcomeStep.vue'
 import ModeratorWelcomeStep from '@/ux/UserTest/components/steps/ModeratorWelcomeStep.vue'
-import PreTestStep from '@/ux/UserTest/components/steps/PreTestStep.vue'
+import PreTestStep from '@/shared/components/steps/PreTestStep.vue'
 import PreTasksStep from '@/ux/UserTest/components/steps/PreTasksStep.vue'
 import TaskStep from '@/ux/UserTest/components/steps/TaskStep.vue'
-import PostTestStep from '@/ux/UserTest/components/steps/PostTestStep.vue'
-import FinishStep from '@/ux/UserTest/components/steps/FinishStep.vue'
-import SubmitDialog from '@/ux/UserTest/components/SubmitDialog.vue'
-import StepAnnouncementOverlay from '@/ux/UserTest/components/StepAnnouncementOverlay.vue'
+import PostTestStep from '@/shared/components/steps/PostTestStep.vue'
+import FinishStep from '@/shared/components/steps/FinishStep.vue'
+import SubmitDialog from '@/shared/components/SubmitDialog.vue'
+import StepAnnouncementOverlay from '@/shared/components/StepAnnouncementOverlay.vue'
 import SessionBackdropMark from '@/shared/components/SessionBackdropMark.vue'
 import { useStepAnnouncement } from '@/shared/composables/useStepAnnouncement'
 import VideoCallFactory from '@/shared/components/videoCall/VideoCallFactory.vue'
@@ -790,6 +803,17 @@ const remoteStream = ref(null)
 // Computed properties
 const mediaUrls = computed(() => store.getters.mediaUrls)
 const test = computed(() => store.getters.test)
+const hasRecording = computed(() =>
+  Boolean(
+    test.value?.testStructure?.userTasks?.some(
+      (task) =>
+        task.hasScreenRecord ||
+        task.hasCamRecord ||
+        task.hasAudioRecord ||
+        task.hasEye,
+    ),
+  ),
+)
 const testId = computed(() => store.getters.test?.id || null)
 const user = computed(() => {
   return store.getters.user
@@ -1260,6 +1284,12 @@ const handleSubmit = async () => {
     await saveAnswer()
     void initializeStudyLogging()?.submitted()
     void publishParticipantProgress().catch(() => {})
+    store.commit('SET_TOAST', {
+      type: 'success',
+      message: t('UserTestView.messages.studySubmittedSuccess', {
+        studyName: test.value.testTitle,
+      }),
+    })
     displayVideoCallComponent.value = true
   } catch {
     localTestAnswer.submitted = false
@@ -1337,7 +1367,7 @@ const setTestAnswer = async () => {
 }
 
 const signOut = async () => {
-  await store.dispatch('signOut')
+  await store.dispatch('logout')
   router.push('/signin')
 }
 
@@ -1651,6 +1681,24 @@ const startTestOnce = async () => {
         microphoneEnabled: !isObserverMember,
       },
     })
+
+    // Drop this member's presence if the browser goes away before the call
+    // starts. `joinRoom` registers its own handler, but only once the member
+    // actually joins — a participant sits in the waiting lobby until the
+    // moderator opens the call, and the moderator may never arrive. Without
+    // this, closing the tab there leaves `connected: true` behind for good,
+    // and `cleanupGhostSessions` never sweeps a call somebody is connected
+    // to, so the room and the call would both leak. `joinRoom` registers and
+    // cancels at this exact path, so it keeps overriding this one once the
+    // member is really in the call.
+    //
+    // The server stamps the time it applies this, not the time it was
+    // queued here, so `now` would be wrong: it is this member's join time.
+    onDisconnect(memberRef).update({
+      connected: false,
+      presenceStatus: 'disconnected',
+      presenceUpdatedAt: serverTimestamp(),
+    })
   }
 
   // listen for changes
@@ -1837,6 +1885,23 @@ const startTestOnce = async () => {
           startedAt: payload.startedAt,
           status: payload.status,
           [`staff/${moderatorEntry.userDocId}`]: moderatorEntry,
+        })
+
+        // Same reason as the participant handler above: this writes the
+        // facilitator as connected before any call component is mounted, and
+        // on the LiveKit provider nothing ever registers one of these, so
+        // without it closing the tab pins the room in RTDB for good. On the
+        // mesh provider `joinRoom` registers `remove()` on the whole
+        // `calls/{roomId}` node, which supersedes this one.
+        onDisconnect(
+          dbRef(
+            database,
+            `calls/${roomId.value}/staff/${moderatorEntry.userDocId}`,
+          ),
+        ).update({
+          connected: false,
+          presenceStatus: 'disconnected',
+          presenceUpdatedAt: serverTimestamp(),
         })
       }
     }

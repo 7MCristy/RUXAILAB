@@ -1,41 +1,18 @@
 import { admin, functions } from '../core/firebase/f.firebase.js'
+import {
+  getAssignableRoles,
+  normalizeStudyType,
+  ROLE,
+  SUPPORTED_ROLES,
+} from '../shared/auth/studyAccess.js'
 import { writeAuditEvent } from '../utils/auditTrail.js'
+import {
+  buildStudyMembershipPatch,
+  buildStudyMembershipRecord,
+  buildStudyMembershipRemovalPatch,
+  buildStudyMembershipRolePatch,
+} from '../shared/study/studyMembershipRecord.js'
 import InviteUtils, { INVITE_STATUS } from '../utils/inviteUtils.js'
-
-const ROLE = Object.freeze({
-  ADMIN: 0,
-  EVALUATOR: 1,
-  GUEST: 2,
-  OBSERVATOR: 3,
-  MANAGER: 4,
-  USER: 5,
-})
-
-// Focus Group uses the Heuristic/CardSorting role shape (EVALUATOR for
-// attendees), not the USER-study one — its participants are invited as
-// EVALUATOR(1), matching the frontend's FOCUS_GROUP_ROLES/FOCUS_GROUP_POLICY
-// in studyAccessPolicy.js. MANAGER is deliberately left out here too: the
-// frontend has no capability policy for a Focus Group manager yet, so
-// advertising it as assignable would let an invite succeed server-side while
-// leaving that person with a dashboard that immediately redirects them away.
-const SUPPORTED_ROLES = Object.freeze({
-  USER: [ROLE.ADMIN, ROLE.MANAGER, ROLE.USER, ROLE.OBSERVATOR],
-  HEURISTIC: [ROLE.ADMIN, ROLE.MANAGER, ROLE.EVALUATOR, ROLE.GUEST],
-  CARD_SORTING: [ROLE.ADMIN, ROLE.MANAGER, ROLE.EVALUATOR, ROLE.GUEST],
-  FOCUS_GROUP: [ROLE.ADMIN, ROLE.EVALUATOR, ROLE.OBSERVATOR],
-})
-
-const MANAGER_ROLES = Object.freeze({
-  USER: [ROLE.USER, ROLE.OBSERVATOR],
-  HEURISTIC: [ROLE.EVALUATOR, ROLE.GUEST],
-  CARD_SORTING: [ROLE.EVALUATOR, ROLE.GUEST],
-  FOCUS_GROUP: [ROLE.EVALUATOR, ROLE.OBSERVATOR],
-})
-
-const normalizeStudyType = (type) => {
-  const normalized = String(type || '').toUpperCase()
-  return normalized === 'HEURISTICS' ? 'HEURISTIC' : normalized
-}
 
 const error = (code, message) => new functions.https.HttpsError(code, message)
 
@@ -142,11 +119,78 @@ const getActorRole = (study, actorId, isSuperAdmin) => {
   )
 }
 
-const getAssignableRoles = (study, actorRole) => {
-  const studyType = normalizeStudyType(study?.testType)
-  if (actorRole === ROLE.ADMIN) return SUPPORTED_ROLES[studyType] || []
-  if (actorRole === ROLE.MANAGER) return MANAGER_ROLES[studyType] || []
-  return []
+// The role participants get for each study type.
+export const participantRoleFor = (study) =>
+  normalizeStudyType(study?.testType) === 'USER' ? ROLE.USER : ROLE.EVALUATOR
+
+const timestampMillis = (value) =>
+  value?.toMillis?.() ??
+  (value instanceof Date ? value.getTime() : Number(value))
+
+/**
+ * A study can only be joined without a pending invitation through a public
+ * invitation created by someone allowed to invite. The role always comes from
+ * that invitation, never from the request.
+ */
+export function assertPublicInviteAcceptance({
+  invite,
+  studyId,
+  study,
+  membershipType,
+  isAnonymous = false,
+  now = Date.now(),
+}) {
+  const denied = () => {
+    throw error('permission-denied', 'No valid invitation for this study')
+  }
+  if (!invite || invite.studyId !== studyId || invite.isPublic !== true)
+    denied()
+  if (!(timestampMillis(invite.expiresAt) > now)) denied()
+  if ((invite.membershipType || 'cooperator') !== membershipType) denied()
+  if (isAnonymous && invite.requiredLogin !== false) denied()
+
+  const role = invite.accessLevel
+  if (membershipType === 'participant') {
+    if (role !== participantRoleFor(study)) denied()
+  } else if (
+    !(SUPPORTED_ROLES[normalizeStudyType(study?.testType)] || []).includes(role)
+  ) {
+    denied()
+  }
+  return role
+}
+
+/**
+ * Invitation links grant the role they carry, so creating one needs the same
+ * permission as inviting someone directly.
+ */
+export function assertInviteLinkAllowed({
+  study,
+  actorId,
+  isSuperAdmin = false,
+  accessLevel,
+  membershipType = 'cooperator',
+}) {
+  if (membershipType === 'participant') {
+    const actorRole = getActorRole(study, actorId, isSuperAdmin)
+    if (
+      ![ROLE.ADMIN, ROLE.MANAGER].includes(actorRole) ||
+      accessLevel !== participantRoleFor(study)
+    ) {
+      throw error(
+        'permission-denied',
+        'Participant invitations are not permitted',
+      )
+    }
+    return
+  }
+  assertMembershipMutationAllowed({
+    study,
+    actorId,
+    isSuperAdmin,
+    action: 'invite',
+    role: accessLevel,
+  })
 }
 
 export function assertMembershipMutationAllowed({
@@ -264,6 +308,23 @@ export const manageStudyMembership = functions.onCall({
 
     const isParticipant = membershipType === 'participant'
     const role = Number.isInteger(data.role) ? data.role : null
+    const inviteToken =
+      typeof data.inviteToken === 'string' && data.inviteToken
+        ? data.inviteToken
+        : null
+    const isAnonymous =
+      request?.auth?.token?.firebase?.sign_in_provider === 'anonymous'
+
+    // Anonymous sign-ins exist only so invited participants can answer.
+    if (
+      isAnonymous &&
+      !(isParticipant && ['accept', 'reject'].includes(action))
+    ) {
+      throw error(
+        'permission-denied',
+        'Not permitted for anonymous participants',
+      )
+    }
 
     const db = admin.firestore()
 
@@ -286,6 +347,13 @@ export const manageStudyMembership = functions.onCall({
       const actorEmail = actor?.email || request?.auth?.token?.email || ''
 
       const isSuperAdmin = actor?.accessLevel === 0
+      const readPublicInvite = async () => {
+        if (!inviteToken) return null
+        const snapshot = await transaction.get(
+          db.collection('invites').where('token', '==', inviteToken).limit(1),
+        )
+        return snapshot.empty ? null : snapshot.docs[0].data()
+      }
       const studyRoleMap = {
         ...(study.studyRoleMap || {}),
       }
@@ -426,51 +494,66 @@ export const manageStudyMembership = functions.onCall({
 
             transaction.update(targetDoc.ref, participant)
           } else {
-            // Public invitation
-            if (!targetUserId) {
-              throw error(
-                'permission-denied',
-                'A user ID is required to accept a public participant invitation',
-              )
-            }
+            // Public invitation: only through a valid invitation link.
+            const acceptedRole = assertPublicInviteAcceptance({
+              invite: await readPublicInvite(),
+              studyId,
+              study,
+              membershipType,
+              isAnonymous,
+            })
 
             participant = {
-              userDocId: targetUserId,
+              userDocId: actorId,
               email: actorEmail || null,
-              accessLevel: role,
+              accessLevel: acceptedRole,
               accepted: true,
               acceptedDate: now,
               updateDate: now,
               status: INVITE_STATUS.ACCEPTED,
             }
 
-            const participantRef = participantsRef.doc()
+            // Anonymous accounts get only the role they need to answer. They
+            // are not listed as participants: staff cannot manage or contact
+            // them, and their answers already show in results and progress.
+            if (!isAnonymous) {
+              const participantRef = participantsRef.doc()
 
-            participantId = participantRef.id
+              participantId = participantRef.id
 
-            transaction.set(participantRef, participant)
+              transaction.set(participantRef, participant)
+            }
           }
 
-          studyRoleMap[actorId] = participant.accessLevel
+          const acceptedCooperator = (study.cooperators || []).find(
+            (cooperator) =>
+              cooperator?.userDocId === actorId &&
+              InviteUtils.isAccepted(cooperator),
+          )
+          studyRoleMap[actorId] =
+            acceptedCooperator?.accessLevel ?? participant.accessLevel
 
           transaction.update(studyRef, {
             studyRoleMap,
           })
 
-          transaction.update(actorRef, {
-            [`myAnswers.${studyId}`]: {
-              answersDocId: study.answersDocId,
-              accessLevel: participant.accessLevel,
-              progress: 0,
-              testAuthorEmail: study.testAdmin?.email || '',
-              testDocId: studyId,
-              testType: study.testType,
-              subType: study.subType || null,
-              testTitle: study.testTitle || '',
-              total: 0,
-              updateDate: now,
-            },
-          })
+          // Anonymous participants have no profile to list the study on.
+          if (actorSnap.exists) {
+            transaction.update(actorRef, {
+              [`myAnswers.${studyId}`]: {
+                answersDocId: study.answersDocId,
+                accessLevel: participant.accessLevel,
+                progress: 0,
+                testAuthorEmail: study.testAdmin?.email || '',
+                testDocId: studyId,
+                testType: study.testType,
+                subType: study.subType || null,
+                testTitle: study.testTitle || '',
+                total: 0,
+                updateDate: now,
+              },
+            })
+          }
 
           writeAuditEvent(transaction, studyRef, {
             action: 'participant.invitationAccepted',
@@ -662,12 +745,28 @@ export const manageStudyMembership = functions.onCall({
         }
 
         if (target.userDocId) {
-          delete studyRoleMap[target.userDocId]
+          const acceptedCooperator = (study.cooperators || []).find(
+            (cooperator) =>
+              cooperator?.userDocId === target.userDocId &&
+              InviteUtils.isAccepted(cooperator),
+          )
+          if (target.userDocId === study.testAdmin?.userDocId) {
+            studyRoleMap[target.userDocId] = ROLE.ADMIN
+          } else if (acceptedCooperator) {
+            studyRoleMap[target.userDocId] = acceptedCooperator.accessLevel
+          } else {
+            delete studyRoleMap[target.userDocId]
+          }
         }
         if (action === 'remove' && target.userDocId) {
-          transaction.update(db.collection('users').doc(target.userDocId), {
-            [`myAnswers.${studyId}`]: admin.firestore.FieldValue.delete(),
-          })
+          // Anonymous participants have no profile listing the study, and
+          // updating a missing document would fail the whole removal.
+          const targetUserRef = db.collection('users').doc(target.userDocId)
+          if ((await transaction.get(targetUserRef)).exists) {
+            transaction.update(targetUserRef, {
+              [`myAnswers.${studyId}`]: admin.firestore.FieldValue.delete(),
+            })
+          }
         }
 
         transaction.update(studyRef, {
@@ -803,16 +902,14 @@ export const manageStudyMembership = functions.onCall({
 
           cooperators[index] = membership
         } else {
-          console.log('accepting public invitation', role)
-          // Public invite: create the cooperator membership
-          const accessLevel = role
-
-          if (accessLevel === null) {
-            throw error(
-              'invalid-argument',
-              'A role is required to accept a public invitation',
-            )
-          }
+          // Public invite: only through a valid invitation link.
+          const accessLevel = assertPublicInviteAcceptance({
+            invite: await readPublicInvite(),
+            studyId,
+            study,
+            membershipType,
+            isAnonymous,
+          })
 
           membership = {
             userDocId: actorId,
@@ -835,20 +932,25 @@ export const manageStudyMembership = functions.onCall({
           studyRoleMap,
         })
 
-        transaction.update(actorRef, {
-          [`myAnswers.${studyId}`]: {
-            answersDocId: study.answersDocId,
-            accessLevel: membership.accessLevel,
-            progress: 0,
-            testAuthorEmail: study.testAdmin?.email || '',
-            testDocId: studyId,
-            testType: study.testType,
-            subType: study.subType || null,
-            testTitle: study.testTitle || '',
-            total: 0,
-            updateDate: now,
-          },
-        })
+        // Accepting a staff invitation creates a Study Membership: the study
+        // joins the member's study list (`myTests`), the same place the
+        // studies the member owns are listed. `myAnswers` keeps the
+        // participation records and must not carry the membership.
+        if (!actorSnap.exists) {
+          throw error('failed-precondition', 'User profile not found')
+        }
+        transaction.update(
+          actorRef,
+          buildStudyMembershipPatch(
+            studyId,
+            buildStudyMembershipRecord({
+              study,
+              studyId,
+              accessLevel: membership.accessLevel,
+              now,
+            }),
+          ),
+        )
 
         writeAuditEvent(transaction, studyRef, {
           action: 'cooperator.invitationAccepted',
@@ -1033,10 +1135,20 @@ export const manageStudyMembership = functions.onCall({
           studyRoleMap[membership.userDocId] = role
 
           const targetRef = db.collection('users').doc(membership.userDocId)
+          const targetSnap = await transaction.get(targetRef)
+          const targetUser = targetSnap.exists ? targetSnap.data() : null
 
-          transaction.update(targetRef, {
-            [`myAnswers.${studyId}.accessLevel`]: role,
+          // The role of the membership lives in the study role map. The record
+          // on the user document is kept in sync, both where the membership is
+          // stored today and where older releases stored it.
+          const rolePatch = buildStudyMembershipRolePatch(studyId, role, {
+            membership: Boolean(targetUser?.myTests?.[studyId]),
+            legacy: Boolean(targetUser?.myAnswers?.[studyId]),
           })
+
+          if (Object.keys(rolePatch).length > 0) {
+            transaction.update(targetRef, rolePatch)
+          }
         }
 
         transaction.update(studyRef, {
@@ -1084,10 +1196,40 @@ export const manageStudyMembership = functions.onCall({
         )
       }
 
+      // Reads come first: a Firestore transaction requires every read to
+      // happen before its writes.
+      let targetUser = null
+      let studyParticipant = null
+
+      if (action === 'remove' && target.userDocId) {
+        const targetRef = db.collection('users').doc(target.userDocId)
+        const targetSnap = await transaction.get(targetRef)
+        targetUser = targetSnap.exists ? targetSnap.data() : null
+
+        const participantsSnapshot = await transaction.get(
+          studyRef.collection('participants'),
+        )
+
+        studyParticipant = participantsSnapshot.docs
+          .map((doc) => doc.data())
+          .find((participant) => {
+            return (
+              participant?.userDocId === target.userDocId &&
+              InviteUtils.isAccepted(participant)
+            )
+          }) || null
+      }
+
       cooperators.splice(targetIndex, 1)
 
       if (target.userDocId) {
-        delete studyRoleMap[target.userDocId]
+        if (target.userDocId === study.testAdmin?.userDocId) {
+          studyRoleMap[target.userDocId] = ROLE.ADMIN
+        } else if (studyParticipant) {
+          studyRoleMap[target.userDocId] = studyParticipant.accessLevel
+        } else {
+          delete studyRoleMap[target.userDocId]
+        }
       }
 
       transaction.update(studyRef, {
@@ -1095,12 +1237,18 @@ export const manageStudyMembership = functions.onCall({
         studyRoleMap,
       })
 
-      if (action === 'remove' && target.userDocId) {
+      if (action === 'remove' && target.userDocId && targetUser) {
         const targetRef = db.collection('users').doc(target.userDocId)
 
-        transaction.update(targetRef, {
-          [`myAnswers.${studyId}`]: admin.firestore.FieldValue.delete(),
-        })
+        transaction.update(
+          targetRef,
+          buildStudyMembershipRemovalPatch(studyId, {
+            // A member who also takes part in the study keeps that
+            // participation record: only the membership is removed.
+            legacy:
+              Boolean(targetUser?.myAnswers?.[studyId]) && !studyParticipant,
+          }),
+        )
       }
 
       writeAuditEvent(transaction, studyRef, {

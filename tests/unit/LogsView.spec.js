@@ -1,4 +1,6 @@
-import { flushPromises, mount } from '@vue/test-utils'
+import { config, flushPromises, mount } from '@vue/test-utils'
+import { createI18n } from 'vue-i18n'
+import en from '@/app/plugins/locales/en.json'
 import { useDisplay } from 'vuetify'
 import LogsView from '@/shared/views/LogsView.vue'
 import {
@@ -7,6 +9,10 @@ import {
   getStudyLogCount,
   getStudyLogPage,
 } from '@/shared/services/studyLogQuery'
+
+config.global.plugins = [
+  createI18n({ legacy: false, locale: 'en', messages: { en } }),
+]
 
 const mockStudy = {
   testTitle: 'Heuristic logging testing',
@@ -49,6 +55,37 @@ const page = {
   ],
   hasNextPage: false,
   lastCursor: null,
+}
+
+const eventTypeSelectStub = {
+  VSelect: {
+    name: 'VSelect',
+    props: ['items', 'itemTitle', 'itemValue', 'label'],
+    template: '<div />',
+  },
+}
+
+const mountWithEventTypeSelect = async (study) => {
+  Object.assign(mockStudy, study)
+  getParticipantLabels.mockResolvedValue([])
+  getStudyLogPage.mockResolvedValue(page)
+  getStudyLogCount.mockResolvedValue(1)
+  const wrapper = mount(LogsView, {
+    props: { id: 'study-1' },
+    global: { stubs: eventTypeSelectStub },
+  })
+  await flushPromises()
+  const eventType = wrapper
+    .findAllComponents({ name: 'VSelect' })
+    .find((select) => select.props('label') === 'Event type')
+  return { wrapper, items: eventType.props('items') }
+}
+
+const openFirstRow = async () => {
+  const wrapper = mount(LogsView, { props: { id: 'study-1' } })
+  await flushPromises()
+  await wrapper.find('tbody tr').trigger('click')
+  return wrapper
 }
 
 describe('LogsView', () => {
@@ -133,12 +170,63 @@ describe('LogsView', () => {
   })
 
   it('shows only user-test event types', async () => {
-    Object.assign(mockStudy, {
+    const { wrapper, items } = await mountWithEventTypeSelect({
       testType: 'USER',
       subType: 'USER_UNMODERATED',
     })
+    expect(items).toEqual([
+      { title: 'Study View Opened', value: 'STUDY_VIEW_OPENED' },
+      { title: 'Answer Edited', value: 'ANSWER_EDITED' },
+      { title: 'Consent Accepted', value: 'CONSENT_ACCEPTED' },
+      {
+        title: 'Task Attempt Finished',
+        value: 'TASK_ATTEMPT_FINISHED',
+      },
+      { title: 'Task Started', value: 'TASK_STARTED' },
+      { title: 'Media Recording Outcome', value: 'MEDIA_RECORDING_OUTCOME' },
+      {
+        title: 'Structured Response Activity',
+        value: 'STRUCTURED_RESPONSE_ACTIVITY',
+      },
+      { title: 'Study Submitted', value: 'STUDY_SUBMITTED' },
+    ])
+    wrapper.unmount()
+  })
+
+  it('labels card sorting studies and offers only their event types', async () => {
+    const { wrapper, items } = await mountWithEventTypeSelect({
+      testType: 'CARD_SORTING',
+    })
+    expect(wrapper.text()).toContain('Card sorting')
+    expect(items).toEqual([
+      { title: 'Study View Opened', value: 'STUDY_VIEW_OPENED' },
+      { title: 'Consent Accepted', value: 'CONSENT_ACCEPTED' },
+      { title: 'Answer Edited', value: 'ANSWER_EDITED' },
+      {
+        title: 'Structured Response Activity',
+        value: 'STRUCTURED_RESPONSE_ACTIVITY',
+      },
+      { title: 'Card Sort Started', value: 'CARD_SORT_STARTED' },
+      { title: 'Card Sort Finished', value: 'CARD_SORT_FINISHED' },
+      { title: 'Study Submitted', value: 'STUDY_SUBMITTED' },
+    ])
+    wrapper.unmount()
+  })
+
+  it('labels focus group studies and offers only session events', async () => {
+    Object.assign(mockStudy, { testType: 'FOCUS_GROUP' })
     getParticipantLabels.mockResolvedValue([])
-    getStudyLogPage.mockResolvedValue(page)
+    getStudyLogPage.mockResolvedValue({
+      ...page,
+      events: [
+        {
+          ...page.events[0],
+          eventType: 'SESSION_STARTED',
+          message: 'Focus group session started',
+          participantLabel: 'F-001',
+        },
+      ],
+    })
     getStudyLogCount.mockResolvedValue(1)
 
     const wrapper = mount(LogsView, {
@@ -155,24 +243,14 @@ describe('LogsView', () => {
     })
     await flushPromises()
 
+    expect(wrapper.text()).toContain('Focus group')
+    expect(wrapper.text()).toContain('Session started')
     const eventType = wrapper
       .findAllComponents({ name: 'VSelect' })
       .find((select) => select.props('label') === 'Event type')
     expect(eventType.props('items')).toEqual([
-      { title: 'Study View Opened', value: 'STUDY_VIEW_OPENED' },
-      { title: 'Answer Edited', value: 'ANSWER_EDITED' },
-      { title: 'Consent Accepted', value: 'CONSENT_ACCEPTED' },
-      {
-        title: 'Task Attempt Finished',
-        value: 'TASK_ATTEMPT_FINISHED',
-      },
-      { title: 'Task Started', value: 'TASK_STARTED' },
-      { title: 'Media Recording Outcome', value: 'MEDIA_RECORDING_OUTCOME' },
-      {
-        title: 'Structured Response Activity',
-        value: 'STRUCTURED_RESPONSE_ACTIVITY',
-      },
-      { title: 'Study Submitted', value: 'STUDY_SUBMITTED' },
+      { title: 'Session Started', value: 'SESSION_STARTED' },
+      { title: 'Session Ended', value: 'SESSION_ENDED' },
     ])
     wrapper.unmount()
   })
@@ -248,14 +326,12 @@ describe('LogsView', () => {
     })
     getStudyLogCount.mockResolvedValue(1)
 
-    const wrapper = mount(LogsView, { props: { id: 'study-1' } })
-    await flushPromises()
-    await wrapper.find('tbody tr').trigger('click')
+    const wrapper = await openFirstRow()
 
     expect(wrapper.text()).toContain('Heuristic 2 · Question 1 · Comment field')
     expect(wrapper.text()).toContain('6 input events')
     expect(wrapper.text()).toContain('Active edit span')
-    expect(wrapper.text()).toContain('1.4 s')
+    expect(wrapper.text()).toMatch(/1[.,]4 s/)
     expect(wrapper.text()).toContain('Server receipt')
     expect(wrapper.text()).not.toContain('Delivery delay')
     expect(wrapper.text()).toContain(
@@ -292,9 +368,7 @@ describe('LogsView', () => {
     })
     getStudyLogCount.mockResolvedValue(1)
 
-    const wrapper = mount(LogsView, { props: { id: 'study-1' } })
-    await flushPromises()
-    await wrapper.find('tbody tr').trigger('click')
+    const wrapper = await openFirstRow()
 
     expect(wrapper.text()).toContain('Task 1')
     expect(wrapper.text()).toContain('Task 1 · Could not finish')
@@ -330,15 +404,13 @@ describe('LogsView', () => {
     })
     getStudyLogCount.mockResolvedValue(1)
 
-    const wrapper = mount(LogsView, { props: { id: 'study-1' } })
-    await flushPromises()
-    await wrapper.find('tbody tr').trigger('click')
+    const wrapper = await openFirstRow()
 
     expect(wrapper.text()).toContain('Heuristic 2 · Question 3')
     expect(wrapper.text()).toContain('Changed')
     expect(wrapper.text()).toContain('Frequency, Severity, Comment')
     expect(wrapper.text()).toContain('Interaction span')
-    expect(wrapper.text()).toContain('18.4 s')
+    expect(wrapper.text()).toMatch(/18[.,]4 s/)
     expect(wrapper.text()).toContain('Frequency changes')
     expect(wrapper.text()).toContain('1 change')
     expect(wrapper.text()).toContain('Severity changes')
@@ -423,9 +495,7 @@ describe('LogsView', () => {
     })
     getStudyLogCount.mockResolvedValue(1)
 
-    const wrapper = mount(LogsView, { props: { id: 'study-1' } })
-    await flushPromises()
-    await wrapper.find('tbody tr').trigger('click')
+    const wrapper = await openFirstRow()
 
     expect(wrapper.text()).toContain('Task 1 · Questionnaire activity')
     expect(wrapper.text()).toContain('NASA-TLX · 2 updates')
@@ -740,8 +810,13 @@ describe('LogsView', () => {
     const wrapper = mount(LogsView, { props: { id: 'study-1' } })
     await flushPromises()
 
-    expect(wrapper.findAll('tbody .message-cell').map((cell) => cell.text())).toEqual(
-      taskTypes.map(([, taskTypeLabel], index) => `Task ${index + 1} · Started${taskTypeLabel}`),
+    expect(
+      wrapper.findAll('tbody .message-cell').map((cell) => cell.text()),
+    ).toEqual(
+      taskTypes.map(
+        ([, taskTypeLabel], index) =>
+          `Task ${index + 1} · Started${taskTypeLabel}`,
+      ),
     )
     wrapper.unmount()
   })
@@ -818,11 +893,9 @@ describe('LogsView', () => {
     expect(wrapper.find('.event-summary').text()).toContain('Participant')
     expect(wrapper.find('.event-summary').text()).toContain('Browser time')
     expect(wrapper.find('.event-summary').text()).not.toContain('Received')
-    expect(wrapper.find('.drawer-details').text()).toContain(
-      '0 → 5 characters',
-    )
+    expect(wrapper.find('.drawer-details').text()).toContain('0 → 5 characters')
     expect(wrapper.find('.drawer-details').text()).toContain('2 input events')
-    expect(wrapper.find('.drawer-details').text()).toContain('1.3 s')
+    expect(wrapper.find('.drawer-details').text()).toMatch(/1[.,]3 s/)
     expect(wrapper.find('.drawer-details').text()).not.toContain('Paste events')
     expect(wrapper.find('.drawer-details').text()).not.toContain(
       'private response value',
@@ -867,7 +940,8 @@ describe('LogsView', () => {
             mediaType: ['screen', 'webcam', 'audio', 'screen'][index],
             outcome,
             stage: 'permission',
-            reason: outcome === 'permission_denied' ? 'permissionDenied' : undefined,
+            reason:
+              outcome === 'permission_denied' ? 'permissionDenied' : undefined,
           },
         })),
         {
@@ -912,7 +986,13 @@ describe('LogsView', () => {
     getParticipantLabels.mockResolvedValue([])
     getStudyLogPage.mockResolvedValue(page)
     getStudyLogCount.mockResolvedValue(1)
-    const event = (rowKey, minute, eventType, details = {}, level = 'info') => ({
+    const event = (
+      rowKey,
+      minute,
+      eventType,
+      details = {},
+      level = 'info',
+    ) => ({
       rowKey,
       participantLabel: 'P-001',
       occurredAt: new Date(Date.UTC(2026, 8, 30, 12, minute)),
@@ -922,17 +1002,29 @@ describe('LogsView', () => {
     })
     getParticipantEvents.mockResolvedValue([
       event('submit', 9, 'STUDY_SUBMITTED'),
-      event('finish', 6, 'TASK_ATTEMPT_FINISHED', {
-        taskRef: 'task:0',
-        taskType: 'sus',
-        outcome: 'not_completed',
-      }, 'warning'),
-      event('record', 5, 'MEDIA_RECORDING_OUTCOME', {
-        taskRef: 'task:0',
-        mediaType: 'webcam',
-        outcome: 'failed',
-        stage: 'permission',
-      }, 'error'),
+      event(
+        'finish',
+        6,
+        'TASK_ATTEMPT_FINISHED',
+        {
+          taskRef: 'task:0',
+          taskType: 'sus',
+          outcome: 'not_completed',
+        },
+        'warning',
+      ),
+      event(
+        'record',
+        5,
+        'MEDIA_RECORDING_OUTCOME',
+        {
+          taskRef: 'task:0',
+          mediaType: 'webcam',
+          outcome: 'failed',
+          stage: 'permission',
+        },
+        'error',
+      ),
       event('start', 4, 'TASK_STARTED', { taskRef: 'task:0', taskType: 'sus' }),
       event('return', 7, 'STUDY_VIEW_OPENED'),
       event('consent', 1, 'CONSENT_ACCEPTED'),
@@ -1000,4 +1092,3 @@ describe('LogsView', () => {
     wrapper.unmount()
   })
 })
-

@@ -72,7 +72,27 @@
       {{ loadError }}
     </v-alert>
 
-    <div v-if="loading || userMetricsLoading" class="mb-4">
+    <v-alert
+      v-if="queuedNotice"
+      type="success"
+      variant="tonal"
+      class="mb-4"
+    >
+      <div class="d-flex align-center justify-space-between flex-wrap ga-3">
+        <span>{{ $t('analytics.queuedNotice') }}</span>
+        <v-btn
+          v-if="dashboardTo"
+          color="primary"
+          size="small"
+          variant="text"
+          :to="dashboardTo"
+        >
+          {{ $t('analytics.queuePending.openDashboard') }}
+        </v-btn>
+      </div>
+    </v-alert>
+
+    <div v-if="loading || userMetricsLoading || !queueReady" class="mb-4">
       <v-row dense class="mb-4">
         <v-col v-for="n in 4" :key="`skel-card-${n}`" cols="12" sm="6" md="3">
           <v-skeleton-loader type="card" />
@@ -81,268 +101,316 @@
       <v-skeleton-loader type="article, table" />
     </div>
 
+    <AnalysisQueueLoading
+      v-else-if="queuePending.transcription && pendingTranscriptions === 0"
+      class="mb-4"
+    />
+
     <template v-else>
-      <v-card
-        v-if="!hasAnalyticsData"
-        class="mb-4 pa-6 text-center analytics-empty-card"
-        variant="outlined"
+    <v-alert
+      v-if="showPendingAnalysisNotice"
+      type="info"
+      variant="tonal"
+      class="mb-4"
+    >
+      <div class="d-flex align-center justify-space-between flex-wrap ga-3">
+        <span>There are transcriptions waiting to be processed.</span>
+        <v-btn
+          color="primary"
+          size="small"
+          prepend-icon="mdi-play"
+          :loading="runningAll"
+          :disabled="runningAll"
+          @click="runAllAnalyses"
+        >
+          Run all transcriptions
+        </v-btn>
+      </div>
+    </v-alert>
+
+    <v-card
+      v-if="!hasAnalyticsData"
+      class="mb-4 pa-6 text-center analytics-empty-card"
+      variant="outlined"
+    >
+      <h4 class="text-h6 font-weight-medium mb-2">
+        No transcription analytics
+      </h4>
+      <p class="text-body-2 text-medium-emphasis mb-0">
+        {{ emptyDashboardMessage }}
+      </p>
+      <v-btn
+        v-if="showRunAllAnalysisButton"
+        color="primary"
+        class="mt-4"
+        prepend-icon="mdi-play"
+        :loading="runningAll"
+        :disabled="runningAll"
+        @click="runAllAnalyses"
       >
-        <h4 class="text-h6 font-weight-medium mb-2">
-          No transcription analytics
-        </h4>
-        <p class="text-body-2 text-medium-emphasis mb-0">
-          {{ emptyDashboardMessage }}
-        </p>
-      </v-card>
+        Run all transcriptions
+      </v-btn>
+    </v-card>
 
       <div :class="{ 'analytics-disabled': !hasAnalyticsData }">
-      <v-row dense class="mb-4">
-        <v-col
-          v-for="card in summaryCards"
-          :key="card.label"
-          cols="12"
-          sm="6"
-          md="3"
-        >
-          <UxMetricCard
-            :value="card.value"
-            :label="card.label"
-            :color="card.color"
-            :icon="card.icon"
-            :description="card.description"
-            :progress="card.progress"
-            :show-progress="false"
-            :disabled="!hasAnalyticsData"
-          />
-        </v-col>
-      </v-row>
+        <v-row dense class="mb-4">
+          <v-col
+            v-for="card in summaryCards"
+            :key="card.label"
+            cols="12"
+            sm="6"
+            md="3"
+          >
+            <UxMetricCard
+              :value="card.value"
+              :label="card.label"
+              :color="card.color"
+              :icon="card.icon"
+              :description="card.description"
+              :progress="card.progress"
+              :show-progress="false"
+              :disabled="!hasAnalyticsData"
+            />
+          </v-col>
+        </v-row>
 
-      <v-row dense class="mb-4">
-        <v-col cols="12" md="4">
-          <SelectionPieChart
-            question-title="Feedback Tone"
-            :options="sentimentOptions"
-            :counts="sentimentCounts"
-            canvas-id="transcriptions-sentiment-chart"
-            :chart-colors="sentimentChartColors"
-            :is-empty="!hasSentimentData"
-            :empty-label="hasAnalyticsData ? 'No sentiment data available yet.' : ''"
-            :disabled="!hasAnalyticsData"
-          />
-        </v-col>
+        <v-row dense class="mb-4">
+          <v-col cols="12" md="4">
+            <SelectionPieChart
+              question-title="Feedback Tone"
+              :options="sentimentOptions"
+              :counts="sentimentCounts"
+              canvas-id="transcriptions-sentiment-chart"
+              :chart-colors="sentimentChartColors"
+              :is-empty="!hasSentimentData"
+              :empty-label="
+                hasAnalyticsData ? 'No sentiment data available yet.' : ''
+              "
+              :disabled="!hasAnalyticsData"
+            />
+          </v-col>
 
-        <v-col cols="12" md="8">
-          <v-card elevation="2" style="border-radius: 12px" class="h-100 pa-6">
-            <div class="d-flex justify-space-between align-center">
-              <h4 class="font-weight-bold">Top Keywords</h4>
-            </div>
-            <div v-if="filteredTopKeywords.length === 0" class="mt-4">
-              <div
-                v-if="!hasAnalyticsData"
-                class="empty-keywords-placeholder"
-              />
-              <v-alert
-                v-else
-                type="info"
-                variant="tonal"
-                density="comfortable"
-              >
-                No keywords match the current filters.
-              </v-alert>
-            </div>
-            <div v-else>
-              <div class="word-cloud-wrap">
-                <VueWordCloud
-                  :words="filteredKeywordCloudWords"
-                  :color="([, weight]) => getKeywordColor(weight)"
-                  font-family="Roboto"
-                  :font-size-ratio="4"
-                  style="height: 240px; width: 100%"
-                />
+          <v-col cols="12" md="8">
+            <v-card
+              elevation="2"
+              style="border-radius: 12px"
+              class="h-100 pa-6"
+            >
+              <div class="d-flex justify-space-between align-center">
+                <h4 class="font-weight-bold">Top Keywords</h4>
               </div>
-              <div class="d-flex flex-wrap ga-2 mt-3">
-                <v-chip
-                  v-for="keyword in filteredTopKeywords"
-                  :key="keyword.word"
-                  size="x-small"
-                  color="primary"
+              <div v-if="filteredTopKeywords.length === 0" class="mt-4">
+                <div
+                  v-if="!hasAnalyticsData"
+                  class="empty-keywords-placeholder"
+                />
+                <v-alert
+                  v-else
+                  type="info"
                   variant="tonal"
+                  density="comfortable"
                 >
-                  {{ keyword.word }} ({{ keyword.count }})
+                  No keywords match the current filters.
+                </v-alert>
+              </div>
+              <div v-else>
+                <div class="word-cloud-wrap">
+                  <VueWordCloud
+                    :words="filteredKeywordCloudWords"
+                    :color="([, weight]) => getKeywordColor(weight)"
+                    font-family="Roboto"
+                    :font-size-ratio="4"
+                    style="height: 240px; width: 100%"
+                  />
+                </div>
+                <div class="d-flex flex-wrap ga-2 mt-3">
+                  <v-chip
+                    v-for="keyword in filteredTopKeywords"
+                    :key="keyword.word"
+                    size="x-small"
+                    color="primary"
+                    variant="tonal"
+                  >
+                    {{ keyword.word }} ({{ keyword.count }})
+                  </v-chip>
+                </div>
+              </div>
+            </v-card>
+          </v-col>
+        </v-row>
+
+        <v-card elevation="2" style="border-radius: 12px" class="mb-4 pa-6">
+          <div class="mb-4 d-flex justify-space-between align-center">
+            <h4 class="font-weight-bold mb-2">
+              <v-icon start color="primary">mdi-table</v-icon>
+              Task-Level Transcription Analytics
+            </h4>
+          </div>
+          <div>
+            <v-data-table
+              :headers="taskTableHeaders"
+              :items="filteredTaskStats"
+              :items-per-page="10"
+              class="elevation-0"
+            >
+              <template #no-data>
+                <div v-if="hasAnalyticsData" class="text-medium-emphasis pa-4">
+                  {{ emptyTaskTableMessage }}
+                </div>
+              </template>
+              <template #item.taskName="{ item }">
+                <div class="font-weight-medium">{{ item.taskName }}</div>
+              </template>
+
+              <template #item.duration="{ item }">
+                <v-chip size="small" color="primary" variant="tonal">
+                  {{ item.duration }}
+                </v-chip>
+              </template>
+
+              <template #item.words="{ item }">
+                <span class="font-weight-medium">{{ item.words }}</span>
+              </template>
+
+              <template #item.speakingTime="{ item }">
+                <v-chip size="x-small" color="success" variant="tonal">
+                  {{ item.speakingTime }}
+                </v-chip>
+              </template>
+
+              <template #item.speechRate="{ item }">
+                <v-chip size="x-small" color="warning" variant="tonal">
+                  {{ item.speechRate }}
+                </v-chip>
+              </template>
+            </v-data-table>
+          </div>
+        </v-card>
+
+        <v-row dense class="mb-4">
+          <v-col cols="12" md="6">
+            <v-card
+              elevation="2"
+              style="border-radius: 12px"
+              class="h-100 pa-6"
+            >
+              <div class="mb-4 d-flex justify-space-between align-center">
+                <h4 class="font-weight-bold mb-2">UX Signals</h4>
+                <v-chip
+                  color="primary"
+                  size="small"
+                  variant="outlined"
+                  class="chip-responsive mb-2"
+                >
+                  <v-icon
+                    icon="mdi-clock-outline"
+                    size="small"
+                    class="d-none d-sm-inline me-1"
+                  />
+                  Coming Soon
                 </v-chip>
               </div>
-            </div>
-          </v-card>
-        </v-col>
-      </v-row>
-
-      <v-card elevation="2" style="border-radius: 12px" class="mb-4 pa-6">
-        <div class="mb-4 d-flex justify-space-between align-center">
-          <h4 class="font-weight-bold mb-2">
-            <v-icon start color="primary">mdi-table</v-icon>
-            Task-Level Transcription Analytics
-          </h4>
-        </div>
-        <div>
-          <v-data-table
-            :headers="taskTableHeaders"
-            :items="filteredTaskStats"
-            :items-per-page="10"
-            class="elevation-0"
-          >
-            <template #no-data>
-              <div
-                v-if="hasAnalyticsData"
-                class="text-medium-emphasis pa-4"
-              >
-                {{ emptyTaskTableMessage }}
-              </div>
-            </template>
-            <template #item.taskName="{ item }">
-              <div class="font-weight-medium">{{ item.taskName }}</div>
-            </template>
-
-            <template #item.duration="{ item }">
-              <v-chip size="small" color="primary" variant="tonal">
-                {{ item.duration }}
-              </v-chip>
-            </template>
-
-            <template #item.words="{ item }">
-              <span class="font-weight-medium">{{ item.words }}</span>
-            </template>
-
-            <template #item.speakingTime="{ item }">
-              <v-chip size="x-small" color="success" variant="tonal">
-                {{ item.speakingTime }}
-              </v-chip>
-            </template>
-
-            <template #item.speechRate="{ item }">
-              <v-chip size="x-small" color="warning" variant="tonal">
-                {{ item.speechRate }}
-              </v-chip>
-            </template>
-          </v-data-table>
-        </div>
-      </v-card>
-
-      <v-row dense class="mb-4">
-        <v-col cols="12" md="6">
-          <v-card elevation="2" style="border-radius: 12px" class="h-100 pa-6">
-            <div class="mb-4 d-flex justify-space-between align-center">
-              <h4 class="font-weight-bold mb-2">UX Signals</h4>
-              <v-chip
-                color="primary"
-                size="small"
-                variant="outlined"
-                class="chip-responsive mb-2"
-              >
-                <v-icon
-                  icon="mdi-clock-outline"
-                  size="small"
-                  class="d-none d-sm-inline me-1"
-                />
-                Coming Soon
-              </v-chip>
-            </div>
-            <div class="coming-soon-overlay">
-              <v-expansion-panels
-                v-model="openSignalPanels"
-                multiple
-                variant="accordion"
-                elevation="0"
-              >
-                <v-expansion-panel
-                  v-for="(signal, index) in uxSignals"
-                  :key="signal.label"
-                  :value="index"
+              <div class="coming-soon-overlay">
+                <v-expansion-panels
+                  v-model="openSignalPanels"
+                  multiple
+                  variant="accordion"
+                  elevation="0"
                 >
-                  <v-expansion-panel-title>
-                    <div
-                      class="d-flex align-center justify-space-between w-100 pr-2"
-                    >
-                      <div class="d-flex align-center ga-2">
-                        <v-icon :color="signal.color" size="18">{{
-                          signal.icon
-                        }}</v-icon>
-                        <span class="font-weight-medium">{{
-                          signal.label
-                        }}</span>
-                      </div>
-                      <v-chip
-                        size="small"
-                        :color="signal.color"
-                        variant="tonal"
+                  <v-expansion-panel
+                    v-for="(signal, index) in uxSignals"
+                    :key="signal.label"
+                    :value="index"
+                  >
+                    <v-expansion-panel-title>
+                      <div
+                        class="d-flex align-center justify-space-between w-100 pr-2"
                       >
-                        {{ signal.count }}
-                      </v-chip>
-                    </div>
-                  </v-expansion-panel-title>
-
-                  <v-expansion-panel-text>
-                    <div
-                      v-for="item in signal.items"
-                      :key="`${signal.label}-${item.time}-${item.quote}`"
-                      class="signal-item py-2"
-                    >
-                      <div class="d-flex align-center ga-2 mb-1">
-                        <v-chip size="x-small" color="grey" variant="tonal">
-                          {{ item.time }}
+                        <div class="d-flex align-center ga-2">
+                          <v-icon :color="signal.color" size="18">{{
+                            signal.icon
+                          }}</v-icon>
+                          <span class="font-weight-medium">{{
+                            signal.label
+                          }}</span>
+                        </div>
+                        <v-chip
+                          size="small"
+                          :color="signal.color"
+                          variant="tonal"
+                        >
+                          {{ signal.count }}
                         </v-chip>
-                        <span class="text-caption text-medium-emphasis">{{
-                          item.task
-                        }}</span>
                       </div>
-                      <div class="text-body-2 text-grey-darken-2">
-                        "{{ item.quote }}"
-                      </div>
-                    </div>
-                  </v-expansion-panel-text>
-                </v-expansion-panel>
-              </v-expansion-panels>
-            </div>
-          </v-card>
-        </v-col>
+                    </v-expansion-panel-title>
 
-        <v-col cols="12" md="6">
-          <v-card elevation="2" style="border-radius: 12px" class="h-100 pa-6">
-            <div class="mb-4 d-flex justify-space-between align-center">
-              <h4 class="font-weight-bold mb-2">AI Session Summary</h4>
-              <v-chip
-                color="primary"
-                size="small"
-                variant="outlined"
-                class="chip-responsive mb-2"
-              >
-                <v-icon
-                  icon="mdi-clock-outline"
+                    <v-expansion-panel-text>
+                      <div
+                        v-for="item in signal.items"
+                        :key="`${signal.label}-${item.time}-${item.quote}`"
+                        class="signal-item py-2"
+                      >
+                        <div class="d-flex align-center ga-2 mb-1">
+                          <v-chip size="x-small" color="grey" variant="tonal">
+                            {{ item.time }}
+                          </v-chip>
+                          <span class="text-caption text-medium-emphasis">{{
+                            item.task
+                          }}</span>
+                        </div>
+                        <div class="text-body-2 text-grey-darken-2">
+                          "{{ item.quote }}"
+                        </div>
+                      </div>
+                    </v-expansion-panel-text>
+                  </v-expansion-panel>
+                </v-expansion-panels>
+              </div>
+            </v-card>
+          </v-col>
+
+          <v-col cols="12" md="6">
+            <v-card
+              elevation="2"
+              style="border-radius: 12px"
+              class="h-100 pa-6"
+            >
+              <div class="mb-4 d-flex justify-space-between align-center">
+                <h4 class="font-weight-bold mb-2">AI Session Summary</h4>
+                <v-chip
+                  color="primary"
                   size="small"
-                  class="d-none d-sm-inline me-1"
-                />
-                Coming Soon
-              </v-chip>
-            </div>
-            <div class="coming-soon-overlay">
-              <p class="text-body-2 mb-3">
-                The participant completed all tasks with generally
-                neutral-positive sentiment. Most hesitation appeared around
-                navigation and checkout-related wording. Positive feedback
-                concentrated on search and filtering interactions.
-              </p>
-              <v-alert
-                type="info"
-                variant="tonal"
-                density="comfortable"
-                class="text-body-2"
-              >
-                AI-generated analysis: review with video and transcript evidence
-                before final conclusions.
-              </v-alert>
-            </div>
-          </v-card>
-        </v-col>
-      </v-row>
+                  variant="outlined"
+                  class="chip-responsive mb-2"
+                >
+                  <v-icon
+                    icon="mdi-clock-outline"
+                    size="small"
+                    class="d-none d-sm-inline me-1"
+                  />
+                  Coming Soon
+                </v-chip>
+              </div>
+              <div class="coming-soon-overlay">
+                <p class="text-body-2 mb-3">
+                  The participant completed all tasks with generally
+                  neutral-positive sentiment. Most hesitation appeared around
+                  navigation and checkout-related wording. Positive feedback
+                  concentrated on search and filtering interactions.
+                </p>
+                <v-alert
+                  type="info"
+                  variant="tonal"
+                  density="comfortable"
+                  class="text-body-2"
+                >
+                  AI-generated analysis: review with video and transcript
+                  evidence before final conclusions.
+                </v-alert>
+              </div>
+            </v-card>
+          </v-col>
+        </v-row>
       </div>
     </template>
   </div>
@@ -355,6 +423,17 @@ import VueWordCloud from 'vuewordcloud'
 import UxMetricCard from '../answers/UxMetricCard.vue'
 import SelectionPieChart from '@/shared/components/charts/SelectionPieChart.vue'
 import TranscriptionAnalyticsController from '@/ai/transcriptions/TranscriptionAnalyticsController'
+import {
+  countPendingTranscriptions,
+  listPendingTranscriptions,
+} from '@/app/services/jobs/pendingAnalysis'
+import { runPendingTranscriptions } from '@/app/services/transcription/runPendingTranscriptions'
+import AnalysisQueueLoading from '@/ux/UserTest/components/manager/AnalysisQueueLoading.vue'
+import { USER_STUDY_SUBTYPES } from '@/shared/constants/methodDefinitions'
+import {
+  useReloadWhenQueueSettles,
+  useStudyAnalysisQueue,
+} from '@/app/services/jobs/useStudyAnalysisQueue'
 import {
   aggregateTranscriptionMetrics,
   emptyMetricsBucket,
@@ -379,6 +458,24 @@ const props = defineProps({
 
 const store = useStore()
 const analyticsController = new TranscriptionAnalyticsController()
+const {
+  jobs: queueJobs,
+  ready: queueReady,
+  pending: queuePending,
+} = useStudyAnalysisQueue(computed(() => store.getters.test?.id || null))
+const optimisticJobs = ref([])
+const queuedNotice = ref(false)
+const analysisJobs = computed(() => [
+  ...queueJobs.value,
+  ...optimisticJobs.value,
+])
+const dashboardTo = computed(() => {
+  const test = store.getters.test
+  if (!test?.id) return null
+  const kind =
+    test.subType === USER_STUDY_SUBTYPES.MODERATED ? 'moderated' : 'unmoderated'
+  return `/userTest/${kind}/dashboard/${test.id}`
+})
 
 const openSignalPanels = ref([])
 const searchTerm = ref('')
@@ -386,6 +483,7 @@ const selectedTaskFilter = ref(ALL_TASKS)
 const selectedUserFilter = ref(ALL_USERS)
 
 const loading = ref(false)
+const runningAll = ref(false)
 const loadError = ref(null)
 const aggregatedAnalytics = ref(null)
 const userTranscriptionMetrics = ref([])
@@ -395,7 +493,7 @@ const visibleUserAnswers = computed(
   () => store.getters.visibleUserAnswers || {},
 )
 
-const testAnswerDocument = computed(() => store.state.Answer.testAnswerDocument)
+const testAnswerDocument = computed(() => store.getters.testAnswerDocument)
 
 const answersDocId = computed(
   () =>
@@ -430,7 +528,8 @@ const taskTableHeaders = [
 const sentimentOptions = ['Positive', 'Neutral', 'Negative']
 
 const sentimentCounts = computed(
-  () => activeMetrics.value?.sentiment || { Positive: 0, Neutral: 0, Negative: 0 },
+  () =>
+    activeMetrics.value?.sentiment || { Positive: 0, Neutral: 0, Negative: 0 },
 )
 const hasSentimentData = computed(() =>
   Object.values(sentimentCounts.value).some((v) => v > 0),
@@ -788,6 +887,23 @@ const filteredTaskStats = computed(() => {
   })
 })
 
+const pendingTranscriptions = computed(() =>
+  countPendingTranscriptions({
+    userAnswers: visibleUserAnswers.value,
+    jobs: analysisJobs.value,
+    userDocId: selectedUserFilter.value,
+    taskId: selectedTaskFilter.value,
+  }),
+)
+
+const showRunAllAnalysisButton = computed(
+  () => !hasActiveSearch.value && pendingTranscriptions.value > 0,
+)
+
+const showPendingAnalysisNotice = computed(
+  () => hasAnalyticsData.value && pendingTranscriptions.value > 0,
+)
+
 const emptyDashboardMessage = computed(() => {
   if (audioTaskRows.value.length === 0) {
     return 'No tasks with audio recording enabled in this test.'
@@ -807,6 +923,50 @@ const emptyTaskTableMessage = computed(() => {
   }
   return 'No tasks match the current search or filters.'
 })
+
+const runAllAnalyses = async () => {
+  if (runningAll.value || !answersDocId.value) return
+  const items = listPendingTranscriptions({
+    userAnswers: visibleUserAnswers.value,
+    jobs: analysisJobs.value,
+    userDocId: selectedUserFilter.value,
+    taskId: selectedTaskFilter.value,
+  })
+  if (items.length === 0) return
+
+  runningAll.value = true
+  loadError.value = null
+  try {
+    const result = await runPendingTranscriptions({
+      answersDocId: answersDocId.value,
+      studyId: store.getters.test?.id || undefined,
+      items,
+    })
+    if (result.queued > 0) {
+      queuedNotice.value = true
+      if (result.failed === 0) {
+        optimisticJobs.value = [
+          ...optimisticJobs.value,
+          ...items.map((item) => ({
+            type: 'transcription',
+            userDocId: item.userDocId,
+            taskId: item.taskId,
+            status: 'queued',
+          })),
+        ]
+      }
+    }
+    if (result.failed > 0) {
+      loadError.value =
+        'Some transcriptions could not be started.'
+    }
+  } catch (error) {
+    console.error('Failed to enqueue transcriptions:', error)
+    loadError.value = error?.message || 'Failed to start transcriptions.'
+  } finally {
+    runningAll.value = false
+  }
+}
 
 const loadAggregatedAnalytics = async () => {
   if (!answersDocId.value) {
@@ -859,6 +1019,16 @@ const loadUserTranscriptionMetrics = async (userDocId) => {
     userMetricsLoading.value = false
   }
 }
+
+useReloadWhenQueueSettles(
+  () => queuePending.value.transcription,
+  async () => {
+    await loadAggregatedAnalytics()
+    if (selectedUserFilter.value !== ALL_USERS) {
+      await loadUserTranscriptionMetrics(selectedUserFilter.value)
+    }
+  },
+)
 
 watch(answersDocId, async () => {
   await loadAggregatedAnalytics()

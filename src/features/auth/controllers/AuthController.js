@@ -5,12 +5,13 @@ import {
   onAuthStateChanged,
   GoogleAuthProvider,
   signInWithPopup,
+  signInAnonymously,
   setPersistence,
   browserLocalPersistence,
   browserSessionPersistence,
 } from 'firebase/auth'
 import { auth } from '@/app/plugins/firebase'
-import axios from 'axios'
+import { FirebaseFunctionsController } from '@/app/plugins/firebase/FirebaseFunctionsService'
 import EmailController from '@/shared/controllers/EmailController'
 
 /**
@@ -29,6 +30,22 @@ export default class AuthController {
       rememberMe ? browserLocalPersistence : browserSessionPersistence,
     )
     return createUserWithEmailAndPassword(auth, email, password)
+  }
+
+  /**
+   * Returns the anonymous account used to answer a study from a link that
+   * does not require login, signing in anonymously if needed. Returns null
+   * when a real account is already signed in.
+   * @returns {Promise<import('firebase/auth').User|null>}
+   */
+  async anonymousParticipant() {
+    if (auth.currentUser) {
+      return auth.currentUser.isAnonymous ? auth.currentUser : null
+    }
+    // Per-tab session, like a sign-in without "Remember me".
+    await setPersistence(auth, browserSessionPersistence)
+    const credential = await signInAnonymously(auth)
+    return credential.user
   }
 
   /**
@@ -93,11 +110,26 @@ export default class AuthController {
       )
     })
   }
+  /**
+   * Sends an email and throws when it was not sent.
+   * EmailController.send() reports failures through `success: false`
+   * instead of throwing, so the result has to be checked here; otherwise the
+   * caller would treat a failed send as a success.
+   * @param {Object} payload - EmailController.send() payload
+   * @returns {Promise<void>}
+   */
+  async sendEmailOrThrow(payload) {
+    const emailController = new EmailController()
+    const result = await emailController.send(payload)
+
+    if (!result?.success) {
+      throw new Error(result?.message || 'Email could not be sent')
+    }
+  }
+
   // Reset Password
   async resetPassword(email) {
-    // return sendPasswordResetEmail(auth, email)
-    const emailController = new EmailController()
-    await emailController.send({
+    await this.sendEmailOrThrow({
       to: email,
       subject: 'Password Reset',
       template: 'passwordReset',
@@ -131,9 +163,9 @@ export default class AuthController {
 
   async deleteUserData(userId) {
     try {
-      await axios.post(
-        process.env.VUE_APP_CLOUD_FUNCTIONS_URL + '/deleteAuth',
-        { data: { userId } },
+      await FirebaseFunctionsController.callHttpsCallableFunction(
+        'deleteAuth',
+        { userId },
       )
     } catch (err) {
       throw err
@@ -141,18 +173,13 @@ export default class AuthController {
   }
 
   async sendVerificationEmail(email, userName) {
-    try {
-      const emailController = new EmailController()
-      await emailController.send({
-        to: email,
-        subject: 'Verify Your Email Address',
-        template: 'emailVerification',
-        data: {
-          userName: userName || email,
-        },
-      })
-    } catch (err) {
-      throw err
-    }
+    await this.sendEmailOrThrow({
+      to: email,
+      subject: 'Verify Your Email Address',
+      template: 'emailVerification',
+      data: {
+        userName: userName || email,
+      },
+    })
   }
 }

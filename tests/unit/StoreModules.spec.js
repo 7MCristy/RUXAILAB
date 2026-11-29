@@ -1,9 +1,12 @@
 // Mock controllers directly
 jest.mock('@/controllers/StudyController', () => {
-  return jest.fn().mockImplementation(() => ({
+  const instance = {
     updateStudy: jest.fn(),
     acceptStudyCollaboration: jest.fn(),
-  }))
+  }
+  const MockStudyController = jest.fn().mockImplementation(() => instance)
+  MockStudyController.instance = instance
+  return MockStudyController
 })
 
 jest.mock('@/features/auth/controllers/AuthController', () => {
@@ -57,6 +60,39 @@ describe('Store Modules Error Handling Structure', () => {
       expect(actionStr).toContain('setLoading')
     })
 
+    it('commits the rebased study returned by the controller', async () => {
+      const payload = { id: 'study-1', testType: 'CARD_SORTING' }
+      const rebasedStudy = {
+        ...payload,
+        testStructure: ['remote change', 'local change'],
+      }
+      const result = {
+        status: 'updated',
+        changedFields: ['testStructure'],
+        rebasedStudy,
+      }
+      TestController.instance.updateStudy.mockResolvedValueOnce(result)
+      const commit = jest.fn()
+
+      await expect(
+        TestModule.actions.updateStudy({ commit }, payload),
+      ).resolves.toBe(result)
+
+      expect(TestController.instance.updateStudy).toHaveBeenCalledWith(payload)
+      expect(commit).toHaveBeenCalledWith('SET_TEST', rebasedStudy)
+    })
+
+    it('commits the payload when the controller has no patch baseline', async () => {
+      const result = { status: 'updated', changedFields: ['testTitle'] }
+      TestController.instance.updateStudy.mockResolvedValueOnce(result)
+      const commit = jest.fn()
+      const payload = { id: 'study-2', testTitle: 'Updated title' }
+
+      await TestModule.actions.updateStudy({ commit }, payload)
+
+      expect(commit).toHaveBeenCalledWith('SET_TEST', payload)
+    })
+
     it('has error handling in acceptStudyCollaboration action', () => {
       expect(typeof TestModule.actions.acceptStudyCollaboration).toBe(
         'function',
@@ -101,6 +137,21 @@ describe('Store Modules Error Handling Structure', () => {
       expect(
         requestStudyLoggingLogout.mock.invocationCallOrder[0],
       ).toBeLessThan(AuthController.signOut.mock.invocationCallOrder[0])
+    })
+
+    it('unsubscribes from notifications before signOut on logout', async () => {
+      const commit = jest.fn()
+      const dispatch = jest.fn().mockResolvedValue()
+
+      await AuthModule.actions.logout(
+        { commit, state: { user: { id: 'participant-1' } }, dispatch },
+        { silent: true },
+      )
+
+      expect(dispatch).toHaveBeenCalledWith('unsubscribeFromNotifications')
+      expect(dispatch.mock.invocationCallOrder[0]).toBeLessThan(
+        AuthController.signOut.mock.invocationCallOrder[0],
+      )
     })
 
     it('has error handling in autoSignIn action', () => {

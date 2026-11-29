@@ -7,6 +7,7 @@ import HeuristicTestView from '@/ux/Heuristic/views/HeuristicTestView.vue'
 import HeuristicAnswer from '@/ux/Heuristic/models/HeuristicAnswer'
 import HeuristicAnswerStep from '@/ux/Heuristic/components/steps/HeuristicAnswerStep.vue'
 import HeuristicsSettings from '@/ux/Heuristic/components/HeuristicsSettings.vue'
+import { FirebaseFunctionsController } from '@/app/plugins/firebase/FirebaseFunctionsService'
 
 jest.mock('vue-router', () => ({
   useRouter: jest.fn(),
@@ -36,8 +37,8 @@ jest.mock('@/app/plugins/firebase/FirebaseFunctionsService', () => ({
   },
 }))
 
-jest.mock('@/ux/Heuristic/components/HeuristicInstructionsStep.vue', () => ({
-  name: 'HeuristicInstructionsStep',
+jest.mock('@/shared/components/StudyWelcomeStep.vue', () => ({
+  name: 'StudyWelcomeStep',
   props: ['disabled'],
   emits: ['start'],
   template: '<div />',
@@ -74,9 +75,14 @@ const buttonStub = {
 }
 
 const stepperItemStub = {
-  props: ['title'],
+  props: {
+    title: String,
+    editable: Boolean,
+    disabled: Boolean,
+  },
   emits: ['click'],
-  template: '<button @click="$emit(\'click\')">{{ title }}</button>',
+  template:
+    '<button :disabled="disabled || !editable" @click="$emit(\'click\')">{{ title }}</button>',
 }
 
 const findButton = (wrapper, text) =>
@@ -92,6 +98,272 @@ describe('HeuristicTestView', () => {
 
   afterEach(() => {
     jest.useRealTimers()
+  })
+
+  it.each([false, true])(
+    'browses empty heuristics, questions and final submission without validation (preview: %s)',
+    async (preview) => {
+      const study = {
+        id: 'study-1',
+        testType: 'HEURISTIC',
+        testTitle: 'Study',
+        testAdmin: { userDocId: 'owner' },
+        testOptions: [{ text: 'Yes', value: 1 }],
+        studyMode: 'detailed',
+        testStructure: [
+          {
+            id: 0,
+            title: 'First',
+            questions: [
+              { id: 0, title: 'Question 1' },
+              { id: 1, title: 'Question 2' },
+            ],
+          },
+          {
+            id: 1,
+            title: 'Second',
+            questions: [
+              { id: 0, title: 'Question 3' },
+              { id: 1, title: 'Question 4' },
+            ],
+          },
+        ],
+      }
+      const store = {
+        getters: {
+          test: study,
+          user: { id: 'owner' },
+          currentUserTestAnswer: new HeuristicAnswer({ userDocId: 'owner' }),
+        },
+        dispatch: jest.fn().mockResolvedValue(study),
+        commit: jest.fn(),
+      }
+      useStore.mockReturnValue(store)
+      const wrapper = shallowMount(HeuristicTestView, {
+        props: { id: study.id, preview },
+        global: {
+          mocks: { $t: (key) => key },
+          stubs: {
+            HeuristicAnswerStep: false,
+            HeuristicInstructionsStep: true,
+            'v-icon': true,
+            'v-avatar': { template: '<div><slot /></div>' },
+            'v-row': { template: '<div><slot /></div>' },
+            'v-col': { template: '<div><slot /></div>' },
+            'v-container': { template: '<div><slot /></div>' },
+            'v-btn': buttonStub,
+            'v-dialog': { template: '<div><slot /></div>' },
+            'v-card': { template: '<div><slot /></div>' },
+            'v-card-actions': { template: '<div><slot /></div>' },
+            'v-layout': { template: '<div><slot /></div>' },
+            'v-main': { template: '<main><slot /></main>' },
+            'v-stepper': { template: '<div><slot /></div>' },
+            'v-stepper-header': { template: '<div><slot /></div>' },
+            'v-stepper-item': stepperItemStub,
+            'v-divider': true,
+            'v-alert': { template: '<div><slot /><slot name="prepend" /></div>' },
+            'v-speed-dial': { template: '<div><slot /><slot name="activator" :props="{}" /></div>' },
+            'v-tooltip': {
+              template:
+                '<div><slot name="activator" :props="{}" /><slot /></div>',
+            },
+            'v-spacer': true,
+            'v-progress-circular': true,
+            'v-progress-linear': true,
+            'v-img': true,
+            'v-select': true,
+          },
+        },
+      })
+      await flushPromises()
+      const vm = wrapper.vm
+      if (!preview) {
+        vm.start = false
+        await flushPromises()
+        expect(wrapper.find('.speed-dial-container').exists()).toBe(true)
+        vm.start = true
+        expect(
+          wrapper.findComponent({ name: 'StudyPreviewNavigation' }).exists(),
+        ).toBe(false)
+        await vm.navigatePreview(1)
+        expect(vm.start).toBe(true)
+        wrapper.unmount()
+        return
+      }
+      const originalAnswers = JSON.stringify(
+        vm.currentUserTestAnswer.heuristicQuestions,
+      )
+      expect(wrapper.classes()).toContain('study-preview-start')
+      const nav = () =>
+        wrapper.findComponent({ name: 'StudyPreviewNavigation' })
+      const next = async () => {
+        nav().vm.$emit('next')
+        await flushPromises()
+      }
+      const previous = async () => {
+        nav().vm.$emit('previous')
+        await flushPromises()
+      }
+      expect(nav().props('canPrevious')).toBe(false)
+      await previous()
+      expect(vm.previewStepIndex).toBe(0)
+      await next()
+      expect(vm.previewStepIndex).toBe(1)
+      expect(wrapper.classes()).not.toContain('study-preview-start')
+      await next()
+      expect(
+        wrapper.findComponent({ name: 'HeuristicCardsStep' }).exists(),
+      ).toBe(true)
+      expect(wrapper.find('.speed-dial-container').exists()).toBe(false)
+      await next()
+      const answer = () =>
+        wrapper.findComponent(HeuristicAnswerStep).vm.$.setupState
+      expect(vm.heurisIndex).toBe(0)
+      expect(answer().currentQuestionIndex).toBe(0)
+      await next()
+      expect(answer().currentQuestionIndex).toBe(1)
+      await previous()
+      expect(answer().currentQuestionIndex).toBe(0)
+      await next()
+      await next()
+      expect(vm.heurisIndex).toBe(1)
+      expect(answer().currentQuestionIndex).toBe(0)
+      await next()
+      expect(answer().currentQuestionIndex).toBe(1)
+      await next()
+      expect(wrapper.findComponent({ name: 'FinishStep' }).exists()).toBe(true)
+      expect(vm.calculatedProgress).toBe(0)
+      expect(nav().props('canNext')).toBe(false)
+      await next()
+      expect(vm.previewStepIndex).toBe(5)
+      await previous()
+      expect(vm.heurisIndex).toBe(1)
+      expect(answer().currentQuestionIndex).toBe(1)
+      await previous()
+      await previous()
+      expect(vm.heurisIndex).toBe(0)
+      expect(answer().currentQuestionIndex).toBe(1)
+      while (nav().props('canPrevious')) await previous()
+      expect(vm.start).toBe(true)
+      expect(vm.previewStepIndex).toBe(0)
+      expect(JSON.stringify(vm.currentUserTestAnswer.heuristicQuestions)).toBe(
+        originalAnswers,
+      )
+      jest.runOnlyPendingTimers()
+      expect(store.dispatch.mock.calls.map(([action]) => action)).toEqual([
+        'getStudy',
+      ])
+      expect(
+        FirebaseFunctionsController.callHttpsCallableFunction,
+      ).not.toHaveBeenCalled()
+      wrapper.unmount()
+    },
+  )
+
+  it('discards preview answers without reading, autosaving, submitting or logging real responses', async () => {
+    const savedAnswer = new HeuristicAnswer({
+      userDocId: 'owner',
+      submitted: true,
+      progress: 100,
+      heuristicQuestions: [
+        {
+          heuristicId: 0,
+          heuristicQuestions: [{ heuristicComment: 'Real response' }],
+        },
+      ],
+    })
+    const original = JSON.stringify(savedAnswer)
+    const study = {
+      id: 'study-1',
+      testType: 'HEURISTIC',
+      testTitle: 'Study',
+      testAdmin: { userDocId: 'owner' },
+      testOptions: [{ text: 'Yes', value: 1 }],
+      studyMode: 'detailed',
+      useFrequency: false,
+      useSeverity: false,
+      testStructure: [
+        {
+          id: 0,
+          title: 'Heuristic',
+          questions: [{ id: 0, title: 'Question' }],
+        },
+      ],
+    }
+    const store = {
+      getters: {
+        test: study,
+        user: { id: 'owner' },
+        currentUserTestAnswer: savedAnswer,
+      },
+      dispatch: jest.fn().mockResolvedValue(study),
+      commit: jest.fn(),
+    }
+    useStore.mockReturnValue(store)
+    const listener = jest.spyOn(window, 'addEventListener')
+    const wrapper = shallowMount(HeuristicTestView, {
+      props: { id: study.id, preview: true },
+      global: {
+        mocks: { $t: (key) => key },
+        stubs: {
+          'v-icon': true,
+          'v-avatar': { template: '<div><slot /></div>' },
+          'v-row': { template: '<div><slot /></div>' },
+          'v-col': { template: '<div><slot /></div>' },
+          'v-container': { template: '<div><slot /></div>' },
+          'v-btn': buttonStub,
+          'v-dialog': { template: '<div><slot /></div>' },
+          'v-card': { template: '<div><slot /></div>' },
+          'v-card-actions': { template: '<div><slot /></div>' },
+          'v-layout': { template: '<div><slot /></div>' },
+          'v-main': { template: '<main><slot /></main>' },
+          'v-stepper': { template: '<div><slot /></div>' },
+          'v-stepper-header': { template: '<div><slot /></div>' },
+          'v-stepper-item': stepperItemStub,
+          'v-divider': true,
+          'v-alert': { template: '<div><slot /><slot name="prepend" /></div>' },
+          'v-speed-dial': {
+            template: '<div><slot /><slot name="activator" :props="{}" /></div>',
+          },
+          'v-tooltip': {
+            template:
+              '<div><slot name="activator" :props="{}" /><slot /></div>',
+          },
+        },
+      },
+    })
+    await flushPromises()
+    expect(wrapper.vm.currentUserTestAnswer.submitted).toBe(false)
+    expect(
+      wrapper.vm.currentUserTestAnswer.heuristicQuestions[0]
+        .heuristicQuestions[0].heuristicComment,
+    ).toBe('')
+    expect(
+      listener.mock.calls.some(([event]) => event === 'beforeunload'),
+    ).toBe(false)
+    wrapper.vm.updateHeuristicAnswer(0, 0, {
+      mode: 'customOptions',
+      value: 1,
+      text: 'Yes',
+    })
+    expect(wrapper.vm.calculatedProgress).toBe(100)
+    jest.advanceTimersByTime(2000)
+    await wrapper.vm.autoSaveAnswer()
+    await wrapper.vm.manualSaveAnswer()
+    await wrapper.vm.submitAnswer()
+    expect(useRouter().push).toHaveBeenCalledWith('/heuristic/manager/study-1')
+    window.dispatchEvent(new Event('beforeunload'))
+    wrapper.unmount()
+    jest.runOnlyPendingTimers()
+    await flushPromises()
+    expect(store.dispatch.mock.calls.map(([action]) => action)).toEqual([
+      'getStudy',
+    ])
+    expect(
+      FirebaseFunctionsController.callHttpsCallableFunction,
+    ).not.toHaveBeenCalled()
+    expect(JSON.stringify(savedAnswer)).toBe(original)
+    listener.mockRestore()
   })
 
   it('keeps custom option value and timestamp when emitting answer payloads', async () => {
@@ -252,20 +524,39 @@ describe('HeuristicTestView', () => {
     await wrapper.vm.$nextTick()
 
     expect(wrapper.vm.studyMode).toBe('weights')
+
+    store.getters.test = {
+      ...store.getters.test,
+      studyMode: 'detailed',
+      useWeights: false,
+      useFrequency: true,
+      useSeverity: true,
+    }
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.vm.studyMode).toBe('detailed')
   })
 
-  it.each([false, true])(
-    'waits for initialization and handles save rejection: %s',
-    async (saveFails) => {
+  it.each([
+    { saveFails: false, hasOptions: true, previouslyStarted: false },
+    { saveFails: true, hasOptions: true, previouslyStarted: false },
+    { saveFails: false, hasOptions: false, previouslyStarted: false },
+    { saveFails: false, hasOptions: false, previouslyStarted: true },
+  ])(
+    'validates initialization and resume: options=$hasOptions, started=$previouslyStarted, saveFails=$saveFails',
+    async ({ saveFails, hasOptions, previouslyStarted }) => {
       const answerRequest = deferred()
       const study = {
         id: 'study-1',
         answersDocId: 'answers-1',
         testType: 'HEURISTIC',
+        studyMode: 'detailed',
+        useFrequency: false,
+        useSeverity: false,
         testTitle: 'Heuristic study',
         testDescription: 'Study description',
         testAdmin: { userDocId: 'admin-1' },
-        testOptions: [{ text: 'Yes', value: 1 }],
+        testOptions: hasOptions ? [{ text: 'Yes', value: 1 }] : [],
         testStructure: [
           {
             id: 0,
@@ -282,7 +573,10 @@ describe('HeuristicTestView', () => {
         test: study,
         user: { id: 'user-1' },
         heuristics: [],
-        currentUserTestAnswer: new HeuristicAnswer({ userDocId: 'user-1' }),
+        currentUserTestAnswer: new HeuristicAnswer({
+          userDocId: 'user-1',
+          testStarted: previouslyStarted,
+        }),
       })
       const store = {
         getters,
@@ -298,7 +592,11 @@ describe('HeuristicTestView', () => {
             return answerRequest.promise
           }
           if (action === 'saveTestAnswer' && saveFails)
-            return Promise.reject(new Error('save failed'))
+            return Promise.reject(
+              Object.assign(new Error('save failed'), {
+                code: 'permission-denied',
+              }),
+            )
           return Promise.resolve()
         }),
       }
@@ -377,14 +675,29 @@ describe('HeuristicTestView', () => {
         wrapper,
         'HeuristicsTestView.actions.startTest',
       )
+      if (!hasOptions) {
+        expect(wrapper.vm.testDisabledReason).toBe('no-answer-options')
+        expect(wrapper.vm.currentPage).toBe('welcome_page')
+        await wrapper.vm.startTest()
+        await wrapper.vm.navigateToStep(2)
+        expect(wrapper.vm.start).toBe(true)
+        expect(wrapper.vm.currentPage).toBe('welcome_page')
+        expect(
+          store.dispatch.mock.calls.some(
+            ([action]) => action === 'saveTestAnswer',
+          ),
+        ).toBe(false)
+        wrapper.unmount()
+        return
+      }
+
       expect(readyStartButton.attributes('disabled')).toBeUndefined()
       await expect(readyStartButton.trigger('click')).resolves.toBeUndefined()
-
       jest.advanceTimersByTime(1000)
       await flushPromises()
 
       const instructionsStep = wrapper.findComponent({
-        name: 'HeuristicInstructionsStep',
+        name: 'StudyWelcomeStep',
       })
       expect(instructionsStep.exists()).toBe(true)
       instructionsStep.vm.$emit('start')
@@ -404,7 +717,7 @@ describe('HeuristicTestView', () => {
       expect(wrapper.vm.start).toBe(true)
 
       const reopenedInstructions = wrapper.findComponent({
-        name: 'HeuristicInstructionsStep',
+        name: 'StudyWelcomeStep',
       })
       reopenedInstructions.vm.$emit('start')
       await flushPromises()
@@ -422,7 +735,42 @@ describe('HeuristicTestView', () => {
       expect(saveCall).toBeDefined()
       expect(saveCall[1].data).toBeInstanceOf(HeuristicAnswer)
       expect(typeof saveCall[1].data.toFirestore).toBe('function')
+      const answer = wrapper.vm.currentUserTestAnswer
+      answer.heuristicQuestions[0].heuristicQuestions[0].heuristicComment =
+        'Keep this note'
+      const stepButton = (step) =>
+        findButton(wrapper, `HeuristicsTestView.flow.${step}`)
+      expect(stepButton('finalSubmission').attributes('disabled')).toBeDefined()
+      await stepButton('instructions').trigger('click')
+      await flushPromises()
+      expect(wrapper.findComponent({ name: 'StudyWelcomeStep' }).exists()).toBe(
+        true,
+      )
+      expect(wrapper.vm.heuristicStepperValue).toBe(1)
+      wrapper.findComponent({ name: 'StudyWelcomeStep' }).vm.$emit('start')
+      await flushPromises()
+      expect(wrapper.vm.showHeuristicCards).toBe(false)
+      expect(wrapper.vm.heuristicStepperValue).toBe(2)
+      expect(
+        answer.heuristicQuestions[0].heuristicQuestions[0].heuristicComment,
+      ).toBe('Keep this note')
+
+      wrapper.vm.calculatedProgress = 100
+      await wrapper.vm.$nextTick()
+      await stepButton('finalSubmission').trigger('click')
+      expect(wrapper.vm.heuristicStepperValue).toBe(3)
+      await stepButton('instructions').trigger('click')
+      await flushPromises()
+      wrapper.findComponent({ name: 'StudyWelcomeStep' }).vm.$emit('start')
+      await flushPromises()
+      expect(wrapper.vm.heuristicStepperValue).toBe(2)
+      expect(wrapper.vm.review).toBe(true)
+
       if (saveFails) {
+        expect(wrapper.vm.saveStatusMessage).toContain('permission-denied')
+        jest.advanceTimersByTime(5000)
+        await flushPromises()
+        expect(wrapper.vm.saveStatusMessage).toContain('permission-denied')
         expect(wrapper.vm.saveStatusType).toBe('error')
         expect(wrapper.vm.autoSaveInProgress).toBe(false)
         await expect(wrapper.vm.manualSaveAnswer()).resolves.toBeUndefined()
@@ -435,4 +783,100 @@ describe('HeuristicTestView', () => {
       wrapper.unmount()
     },
   )
+
+  describe('auto-save on page unload', () => {
+    const buildStudy = (id) => ({
+      id,
+      answersDocId: `answers-${id}`,
+      testType: 'HEURISTIC',
+      testTitle: id,
+      testAdmin: { userDocId: 'owner' },
+      testOptions: [{ text: 'Yes', value: 1 }],
+      studyMode: 'detailed',
+      testStructure: [
+        {
+          id: 0,
+          title: 'Heuristic',
+          questions: [{ id: 0, title: 'Question' }],
+        },
+      ],
+    })
+
+    const mountView = (store) => {
+      useStore.mockReturnValue(store)
+      return shallowMount(HeuristicTestView, {
+        props: { id: store.getters.test.id },
+        global: { mocks: { $t: (key) => key } },
+      })
+    }
+
+    const saveCalls = (store) =>
+      store.dispatch.mock.calls.filter(
+        ([action]) => action === 'saveTestAnswer',
+      )
+
+    it('does not save into another study after the view is unmounted', async () => {
+      const studyA = buildStudy('study-a')
+      const studyB = buildStudy('study-b')
+      const getters = reactive({
+        test: studyA,
+        user: { id: 'owner' },
+        currentUserTestAnswer: new HeuristicAnswer({ userDocId: 'owner' }),
+      })
+      const store = {
+        getters,
+        dispatch: jest.fn().mockResolvedValue(),
+        commit: jest.fn(),
+      }
+
+      const wrapper = mountView(store)
+      await flushPromises()
+
+      // An in-progress, not submitted answer for study A.
+      wrapper.vm.calculatedProgress = 50
+      window.dispatchEvent(new Event('beforeunload'))
+      await flushPromises()
+      expect(
+        saveCalls(store).map(([, payload]) => payload.answersDocId),
+      ).toEqual(['answers-study-a'])
+
+      // Leave the view and open another study in the same tab.
+      wrapper.unmount()
+      await flushPromises()
+      store.dispatch.mockClear()
+      getters.test = studyB
+
+      // Closing or reloading the tab must not save study A's answer anywhere.
+      window.dispatchEvent(new Event('beforeunload'))
+      await flushPromises()
+      expect(saveCalls(store)).toEqual([])
+    })
+
+    it('does not add the listener when unmounted before the study has loaded', async () => {
+      const study = buildStudy('study-a')
+      const studyRequest = deferred()
+      const store = {
+        getters: {
+          test: study,
+          user: { id: 'owner' },
+          currentUserTestAnswer: new HeuristicAnswer({ userDocId: 'owner' }),
+        },
+        dispatch: jest.fn((action) =>
+          action === 'getStudy' ? studyRequest.promise : Promise.resolve(),
+        ),
+        commit: jest.fn(),
+      }
+      const addListener = jest.spyOn(window, 'addEventListener')
+
+      const wrapper = mountView(store)
+      wrapper.unmount()
+      studyRequest.resolve(study)
+      await flushPromises()
+
+      expect(
+        addListener.mock.calls.some(([event]) => event === 'beforeunload'),
+      ).toBe(false)
+      addListener.mockRestore()
+    })
+  })
 })

@@ -74,6 +74,15 @@
           <CommunityTemplatesSection />
         </div>
 
+        <div
+          v-if="
+            activeSection === 'community' &&
+            activeSubSection === 'community-agents'
+          "
+        >
+          <CommunityAgentsSection />
+        </div>
+
         <div v-if="activeSection === 'notifications'">
           <NotificationPage />
         </div>
@@ -111,6 +120,7 @@ import CommunityStudies from '../components/navbarSections/CommunityStudiesSecti
 import CommunityTemplatesSection from '../components/navbarSections/CommunityTemplatesSection.vue'
 import StorageSection from '../components/navbarSections/StorageSection.vue'
 import AgentsSection from '../components/navbarSections/AgentsSection.vue'
+import CommunityAgentsSection from '../components/navbarSections/CommunityAgentsSection.vue'
 
 // 🔹 State management
 const store = useStore()
@@ -150,6 +160,8 @@ const currentPageTitle = computed(() => {
     case 'profile':
       return t('pages.navigation.profile')
     case 'community':
+      if (activeSubSection.value === 'community-agents')
+        return t('navigation.communityAgents')
       return activeSubSection.value === 'community-templates'
         ? t('pages.navigation.communityTemplates')
         : t('pages.navigation.communityStudies')
@@ -178,6 +190,8 @@ const currentPageIcon = computed(() => {
     case 'profile':
       return 'mdi-account-circle'
     case 'community':
+      if (activeSubSection.value === 'community-agents')
+        return 'mdi-robot-outline'
       return activeSubSection.value === 'community-templates'
         ? 'mdi-file-document'
         : 'mdi-flask-outline'
@@ -254,6 +268,9 @@ watch([activeSection, activeSubSection], async ([section, sub]) => {
  * 🧩 Lifecycle hooks
  */
 onMounted(async () => {
+  window.addEventListener('toggle-dashboard-drawer', handleToggleDrawer)
+  window.addEventListener('change-section', handleChangeSection)
+
   // unsubscribeTests = await store.dispatch('bindMyTests');
   await Promise.all([getMyPersonalTests(), loadSessions()])
 
@@ -264,20 +281,13 @@ onMounted(async () => {
       activeSubSection.value = route.query.subsection
     }
   }
-
-  // Drawer toggle event listener (triggered from toolbar)
-  window.addEventListener('toggle-dashboard-drawer', handleToggleDrawer)
-
-  // Change section event listener
-  globalThis.addEventListener('change-section', (event) => {
-    activeSection.value = event.detail
-  })
 })
 
 onUnmounted(() => {
   if (unsubscribeTests) unsubscribeTests()
   if (unsubscribeUserSessions) unsubscribeUserSessions()
   window.removeEventListener('toggle-dashboard-drawer', handleToggleDrawer)
+  window.removeEventListener('change-section', handleChangeSection)
 })
 
 /**
@@ -285,6 +295,13 @@ onUnmounted(() => {
  */
 const handleToggleDrawer = () => {
   drawerOpen.value = !drawerOpen.value
+}
+
+/**
+ * 🔀 Event handler to change the active section
+ */
+const handleChangeSection = (event) => {
+  selectNavigation({ sectionId: event.detail })
 }
 
 // Reacts to route query changes for section/subsection

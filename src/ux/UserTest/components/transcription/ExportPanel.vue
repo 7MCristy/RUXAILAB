@@ -222,8 +222,7 @@
                 <strong>User:</strong> {{ pdfMeta.user || '-' }}
               </div>
 
-              <!-- eslint-disable-next-line vue/no-v-html -->
-              <div class="mt-4" v-html="pdfSummaryHtml"></div>
+              <div v-safe-html="pdfSummaryHtml" class="mt-4"></div>
 
               <div v-for="(run, i) in previewRuns" :key="run.id" class="mt-6">
                 <h3 class="text-subtitle-2 m-0">
@@ -264,6 +263,8 @@ import autoTable from 'jspdf-autotable'
 import { QuillEditor } from '@vueup/vue-quill'
 
 import TranscriptionController from '@/ai/transcriptions/TranscriptionController'
+
+const logoFull = '/logo_full.svg'
 
 /* ---------------------- Props ---------------------- */
 const props = defineProps({
@@ -536,7 +537,7 @@ async function downloadPdf() {
   const doc = new jsPDF({ unit: 'pt', format: 'a4' })
 
   // === Logo (load once) ===
-  const logo = await loadLogo('/brand/logo_full.png', 10) // target height = 10pt
+  const logo = await loadLogo(logoFull, 10) // target height = 10pt
 
   // THEME
   const M = 48 // margin

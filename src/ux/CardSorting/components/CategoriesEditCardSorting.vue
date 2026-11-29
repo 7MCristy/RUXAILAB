@@ -13,7 +13,22 @@
                 {{ $t('CardSorting.currentCategories') }}
               </v-card-title>
             </v-col>
-            <v-col cols="12" sm="6" class="text-right">
+            <v-col
+              cols="12"
+              sm="6"
+              class="d-flex justify-end align-center ga-3 flex-wrap"
+            >
+              <v-btn
+                color="primary"
+                variant="outlined"
+                size="large"
+                class="px-6 text-capitalize"
+                rounded="lg"
+                @click="openImport"
+              >
+                <v-icon start>mdi-import</v-icon>
+                {{ $t('CardSorting.import') }}
+              </v-btn>
               <v-btn
                 color="primary"
                 variant="flat"
@@ -22,7 +37,7 @@
                 rounded="lg"
                 @click="openCreate"
               >
-                <v-icon start> mdi-plus-circle </v-icon>
+                <v-icon start>mdi-plus-circle</v-icon>
                 {{ $t('CardSorting.addNewCategory') }}
               </v-btn>
             </v-col>
@@ -99,20 +114,22 @@
           </v-row>
           <v-card-text>
             <v-checkbox
-              v-model="options.category_description"
+              :model-value="options.category_description"
               :label="$t('CardSorting.showCategoryDescription')"
-              @update:model-value="onChange()"
+              @update:model-value="updateOption('category_description', $event)"
             />
             <v-checkbox
-              v-model="options.category_image"
+              :model-value="options.category_image"
               :label="$t('CardSorting.showImage')"
-              @update:model-value="onChange()"
+              @update:model-value="updateOption('category_image', $event)"
             />
             <v-divider class="my-3" />
             <v-checkbox
-              v-model="options.allow_create_categories"
+              :model-value="options.allow_create_categories"
               :label="$t('CardSorting.allowCreateCategories')"
-              @update:model-value="onChange()"
+              @update:model-value="
+                updateOption('allow_create_categories', $event)
+              "
             />
             <p class="text-caption text-medium-emphasis mt-1">
               {{
@@ -133,34 +150,51 @@
       :task="category"
       :options="options"
       :is-edit="editedIndex > -1"
+      :existing-titles="existingTitles"
       @save="save"
       @update:dialog="onDialogChange"
+    />
+    <CardSortingImportDialog
+      :dialog="importDialog"
+      type="category"
+      :existing-titles="existingTitles"
+      @import="importItems"
+      @update:dialog="importDialog = $event"
     />
   </v-container>
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
-import { useStore } from 'vuex'
+import { computed, ref } from 'vue'
 import { CardSortingStudyCategory } from '../models/CardSortingStudyCategory'
 import { CardSortingStudyOptions } from '../models/CardSortingStudyOptions'
 import CardSortingForm from './dialogs/CardSortingForm.vue'
+import CardSortingImportDialog from './dialogs/CardSortingImportDialog.vue'
+
+// The parent owns the unsaved draft. Reading from the store here would
+// overwrite unsaved edits every time this tab is remounted.
+const props = defineProps({
+  categories: {
+    type: Array,
+    default: () => [],
+  },
+  options: {
+    type: Object,
+    default: () => ({}),
+  },
+})
 
 // Emits
 const emit = defineEmits(['change', 'categories', 'options'])
 
-// Store
-const store = useStore()
-
-// Computeds
-const test = computed(() => store.getters.test)
-
 // Variables
-const categories = ref([])
 const editedIndex = ref(-1)
 const dialog = ref(false)
+const importDialog = ref(false)
 const category = ref(new CardSortingStudyCategory())
-const options = ref(new CardSortingStudyOptions())
+const existingTitles = computed(() =>
+  props.categories.map((item) => item.title).filter(Boolean),
+)
 const headers = ref([
   {
     title: 'Name',
@@ -185,10 +219,17 @@ const headers = ref([
   },
 ])
 
-const onChange = () => {
+const updateCategories = (categories) => {
+  emit('categories', categories)
   emit('change')
-  emit('options', options.value)
-  emit('categories', categories.value)
+}
+
+const updateOption = (key, value) => {
+  emit(
+    'options',
+    new CardSortingStudyOptions({ ...props.options, [key]: value }),
+  )
+  emit('change')
 }
 
 const resetEditor = () => {
@@ -201,6 +242,17 @@ const openCreate = () => {
   dialog.value = true
 }
 
+const openImport = () => {
+  importDialog.value = true
+}
+
+const importItems = (titles) => {
+  updateCategories([
+    ...props.categories,
+    ...titles.map((title) => new CardSortingStudyCategory({ title })),
+  ])
+}
+
 const onDialogChange = (isOpen) => {
   dialog.value = isOpen
   if (!isOpen) {
@@ -209,44 +261,28 @@ const onDialogChange = (isOpen) => {
 }
 
 const editItem = (item) => {
-  editedIndex.value = categories.value.indexOf(item)
+  editedIndex.value = props.categories.indexOf(item)
   category.value = new CardSortingStudyCategory({ ...item })
   dialog.value = true
 }
 
 const deleteItem = (item) => {
-  const index = categories.value.indexOf(item)
-  categories.value.splice(index, 1)
-  onChange()
+  const index = props.categories.indexOf(item)
+  if (index === -1) return
+  updateCategories(props.categories.filter((_, i) => i !== index))
 }
 
 const save = (newCategoryRaw) => {
   const newCategory = new CardSortingStudyCategory(newCategoryRaw)
+  const nextCategories = [...props.categories]
 
   if (editedIndex.value > -1) {
-    categories.value[editedIndex.value] = newCategory
+    nextCategories[editedIndex.value] = newCategory
   } else {
-    categories.value.push(newCategory)
+    nextCategories.push(newCategory)
   }
 
   resetEditor()
-  onChange()
+  updateCategories(nextCategories)
 }
-
-const getCards = () => {
-  if (!test.value.testStructure.cardSorting) return
-
-  test.value.testStructure.cardSorting.categories.map((cat) => {
-    categories.value.push(new CardSortingStudyCategory(cat))
-  })
-
-  options.value = new CardSortingStudyOptions(
-    test.value.testStructure.cardSorting.options,
-  )
-  onChange()
-}
-
-onMounted(() => {
-  getCards()
-})
 </script>

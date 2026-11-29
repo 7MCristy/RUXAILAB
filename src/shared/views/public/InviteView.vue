@@ -1,16 +1,25 @@
 <template>
   <div class="invite-wrapper">
     <div class="logo-side d-none d-md-flex align-center justify-center">
-      <img src="@/assets/logo_full.png" alt="RUXAILAB" class="logo-img" />
+      <img
+        src="/logo_full.svg"
+        alt="RUXAILAB"
+        class="logo-img"
+        fetchpriority="high"
+        loading="eager"
+        decoding="async"
+      />
     </div>
 
     <div class="form-side d-flex align-center justify-center">
       <div class="invite-box">
         <div class="d-md-none text-center mb-6">
           <img
-            src="@/assets/logo_full.png"
+            src="/logo_full.svg"
             alt="RUXAILAB"
             class="mobile-logo-img"
+            loading="eager"
+            decoding="async"
           />
         </div>
 
@@ -27,7 +36,7 @@
         </div>
 
         <!-- Wrong authenticated account -->
-        <div v-else-if="unauthorized">
+        <div v-else-if="unauthorized && user">
           <h1 class="text-h5 mb-2">{{ $t('invite.title') }}</h1>
 
           <p class="subtitle mb-6">

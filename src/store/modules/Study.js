@@ -7,6 +7,7 @@ import StudyController from '@/controllers/StudyController'
 import UserController from '@/features/auth/controllers/UserController'
 import { getAuth } from 'firebase/auth'
 import { STUDY_TYPES } from '@/shared/constants/methodDefinitions'
+import { buildUserStudyList } from '@/shared/utils/userStudyList'
 
 const studyController = new StudyController()
 
@@ -127,6 +128,10 @@ export default {
     },
   },
   actions: {
+    subscribeToCalibration(_, { authId, onCreated }) {
+      return studyController.subscribeToCalibration(authId, onCreated)
+    },
+
     async createStudy({ commit }, payload) {
       commit('setLoading', true)
       try {
@@ -178,8 +183,9 @@ export default {
     async updateStudy({ commit }, payload) {
       commit('setLoading', true)
       try {
-        await studyController.updateStudy(payload)
-        commit('SET_TEST', payload)
+        const result = await studyController.updateStudy(payload)
+        commit('SET_TEST', result?.rebasedStudy ?? payload)
+        return result
       } catch (err) {
         commit('setError', {
           errorCode: 'studyError',
@@ -276,10 +282,10 @@ export default {
           const userDoc = await userController.getUserWithStudies(user.uid)
 
           if (userDoc) {
-            const tests = [
-              ...Object.values(userDoc.myTests || {}),
-              ...Object.values(userDoc.myAnswers || {}),
-            ]
+            // Study Memberships (`myTests`) and participation records
+            // (`myAnswers`) are merged per study: a user who is a member and
+            // a participant of the same study sees it once.
+            const tests = buildUserStudyList(userDoc.myTests, userDoc.myAnswers)
             commit('SET_TESTS', tests)
           }
         }

@@ -5,13 +5,15 @@ import {
   assertSucceeds,
   initializeTestEnvironment,
 } from '@firebase/rules-unit-testing'
-import { deleteDoc, doc, getDoc, setDoc, updateDoc } from 'firebase/firestore'
 import {
-  deleteObject,
-  getBytes,
-  ref,
-  uploadBytes,
-} from 'firebase/storage'
+  deleteDoc,
+  deleteField,
+  doc,
+  getDoc,
+  setDoc,
+  updateDoc,
+} from 'firebase/firestore'
+import { deleteObject, getBytes, ref, uploadBytes } from 'firebase/storage'
 
 const projectId = 'demo-ruxailab-rbac'
 let testEnv
@@ -94,7 +96,9 @@ describe('Firestore study RBAC', () => {
       getDoc(doc(context('stranger').firestore(), 'tests/study-1')),
     )
     await assertFails(
-      getDoc(doc(testEnv.unauthenticatedContext().firestore(), 'tests/study-1')),
+      getDoc(
+        doc(testEnv.unauthenticatedContext().firestore(), 'tests/study-1'),
+      ),
     )
   })
 
@@ -170,7 +174,9 @@ describe('Firestore study RBAC', () => {
     await assertSucceeds(
       getDoc(doc(context('observator').firestore(), 'answers/answers-1')),
     )
-    await assertFails(getDoc(doc(context('user').firestore(), 'answers/answers-1')))
+    await assertFails(
+      getDoc(doc(context('user').firestore(), 'answers/answers-1')),
+    )
 
     await assertSucceeds(
       updateDoc(doc(context('user').firestore(), 'answers/answers-1'), {
@@ -202,6 +208,122 @@ describe('Firestore study RBAC', () => {
       updateDoc(doc(context('user').firestore(), 'answers/answers-1'), {
         'taskAnswers.user': { progress: 100, submitted: true },
       }),
+    )
+  })
+
+  it('allows the owner and a manager to save only their own user-test answer', async () => {
+    const progress = {
+      consentCompleted: true,
+      submitted: false,
+      progress: 10,
+      tasks: {
+        0: { attempted: false, completed: false, taskObservations: '' },
+      },
+    }
+
+    await assertSucceeds(
+      updateDoc(doc(context('owner').firestore(), 'answers/answers-1'), {
+        'taskAnswers.owner': progress,
+      }),
+    )
+    await assertSucceeds(
+      updateDoc(doc(context('manager').firestore(), 'answers/answers-1'), {
+        'taskAnswers.manager': progress,
+      }),
+    )
+    await assertFails(
+      updateDoc(doc(context('owner').firestore(), 'answers/answers-1'), {
+        'taskAnswers.user': progress,
+      }),
+    )
+    await assertFails(
+      updateDoc(doc(context('observator').firestore(), 'answers/answers-1'), {
+        'taskAnswers.observator': progress,
+      }),
+    )
+  })
+
+  it('prevents an admin from deleting or hiding another participant answer from the client', async () => {
+    await testEnv.withSecurityRulesDisabled((adminContext) =>
+      updateDoc(doc(adminContext.firestore(), 'answers/answers-1'), {
+        'taskAnswers.user': { progress: 100, submitted: true },
+      }),
+    )
+
+    const answers = doc(context('owner').firestore(), 'answers/answers-1')
+
+    await assertFails(
+      updateDoc(answers, {
+        'taskAnswers.user': deleteField(),
+      }),
+    )
+    await assertFails(
+      updateDoc(answers, {
+        'taskAnswers.user.hidden': true,
+      }),
+    )
+  })
+
+  it('allows a Card Sorting owner to answer only under their own user ID', async () => {
+    await testEnv.withSecurityRulesDisabled(async (adminContext) => {
+      const db = adminContext.firestore()
+      await Promise.all([
+        updateDoc(doc(db, 'tests/study-1'), { testType: 'CARD_SORTING' }),
+        updateDoc(doc(db, 'answers/answers-1'), {
+          type: 'CARD_SORTING',
+          cardSortingAnswers: {},
+        }),
+      ])
+    })
+
+    const answers = doc(context('owner').firestore(), 'answers/answers-1')
+
+    await assertSucceeds(
+      updateDoc(answers, {
+        'cardSortingAnswers.owner': { progress: 50, submitted: false },
+      }),
+    )
+    await assertFails(
+      updateDoc(answers, {
+        'cardSortingAnswers.user': { progress: 50, submitted: false },
+      }),
+    )
+  })
+
+  it('requires the same RBAC as the parent answer to read its analytics subcollection', async () => {
+    await testEnv.withSecurityRulesDisabled((adminContext) =>
+      setDoc(
+        doc(
+          adminContext.firestore(),
+          'answers/answers-1/analytics/analytics-1',
+        ),
+        { speakingTimeSeconds: 42 },
+      ),
+    )
+
+    await assertSucceeds(
+      getDoc(
+        doc(
+          context('observator').firestore(),
+          'answers/answers-1/analytics/analytics-1',
+        ),
+      ),
+    )
+    await assertFails(
+      getDoc(
+        doc(
+          context('user').firestore(),
+          'answers/answers-1/analytics/analytics-1',
+        ),
+      ),
+    )
+    await assertFails(
+      getDoc(
+        doc(
+          testEnv.unauthenticatedContext().firestore(),
+          'answers/answers-1/analytics/analytics-1',
+        ),
+      ),
     )
   })
 
@@ -246,7 +368,9 @@ describe('Firestore study RBAC', () => {
     )
 
     await assertFails(
-      deleteDoc(doc(context('stranger').firestore(), 'answers/unlinked-answer')),
+      deleteDoc(
+        doc(context('stranger').firestore(), 'answers/unlinked-answer'),
+      ),
     )
     await assertSucceeds(
       deleteDoc(doc(context('owner').firestore(), 'answers/unlinked-answer')),
@@ -450,7 +574,9 @@ describe('Storage study RBAC', () => {
       context('user').storage(),
       'tests/study-1/user/recording.webm',
     )
-    await assertFails(uploadBytes(unsupportedUserRecording, new Uint8Array([1])))
+    await assertFails(
+      uploadBytes(unsupportedUserRecording, new Uint8Array([1])),
+    )
   })
 
   it('lets a Focus Group facilitator upload a stimulus and every session role read it, but denies writes from non-facilitators', async () => {
@@ -491,5 +617,47 @@ describe('Storage study RBAC', () => {
       'tests/study-1/stimulus_2/blocked.png',
     )
     await assertFails(uploadBytes(participantUpload, new Uint8Array([1])))
+  })
+
+  it('lets Card Sorting editors upload card images only under a cardsorting_ folder', async () => {
+    await testEnv.withSecurityRulesDisabled((adminContext) =>
+      updateDoc(doc(adminContext.firestore(), 'tests/study-1'), {
+        testType: 'CARD_SORTING',
+        studyRoleMap: { admin: 0, manager: 4, user: 1 },
+      }),
+    )
+
+    const managerImage = ref(
+      context('manager').storage(),
+      'tests/study-1/cardsorting_1/card.png',
+    )
+    await assertSucceeds(uploadBytes(managerImage, new Uint8Array([1])))
+    await assertSucceeds(getBytes(managerImage))
+
+    const ownerTooLarge = ref(
+      context('owner').storage(),
+      'tests/study-1/cardsorting_4/card.png',
+    )
+    await assertFails(
+      uploadBytes(ownerTooLarge, new Uint8Array(5 * 1024 * 1024)),
+    )
+
+    const managerOtherFolder = ref(
+      context('manager').storage(),
+      'tests/study-1/other_1/card.png',
+    )
+    await assertFails(uploadBytes(managerOtherFolder, new Uint8Array([1])))
+
+    const evaluatorImage = ref(
+      context('user').storage(),
+      'tests/study-1/cardsorting_2/card.png',
+    )
+    await assertFails(uploadBytes(evaluatorImage, new Uint8Array([1])))
+
+    const strangerImage = ref(
+      context('stranger').storage(),
+      'tests/study-1/cardsorting_3/card.png',
+    )
+    await assertFails(uploadBytes(strangerImage, new Uint8Array([1])))
   })
 })

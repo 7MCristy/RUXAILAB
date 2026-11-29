@@ -13,7 +13,22 @@
                 {{ $t('CardSorting.currentCards') }}
               </v-card-title>
             </v-col>
-            <v-col cols="12" sm="6" class="text-right">
+            <v-col
+              cols="12"
+              sm="6"
+              class="d-flex justify-end align-center ga-3 flex-wrap"
+            >
+              <v-btn
+                color="primary"
+                variant="outlined"
+                size="large"
+                class="px-6 text-capitalize"
+                rounded="lg"
+                @click="openImport"
+              >
+                <v-icon start>mdi-import</v-icon>
+                {{ $t('CardSorting.import') }}
+              </v-btn>
               <v-btn
                 color="primary"
                 variant="flat"
@@ -99,14 +114,14 @@
           </v-row>
           <v-card-text>
             <v-checkbox
-              v-model="options.card_description"
+              :model-value="options.card_description"
               :label="$t('CardSorting.showCardDescription')"
-              @update:model-value="onChange()"
+              @update:model-value="updateOption('card_description', $event)"
             />
             <v-checkbox
-              v-model="options.card_image"
+              :model-value="options.card_image"
               :label="$t('CardSorting.showImage')"
-              @update:model-value="onChange()"
+              @update:model-value="updateOption('card_image', $event)"
             />
           </v-card-text>
         </v-card>
@@ -118,34 +133,51 @@
       :task="card"
       :options="options"
       :is-edit="editedIndex > -1"
+      :existing-titles="existingTitles"
       @save="save"
       @update:dialog="onDialogChange"
+    />
+    <CardSortingImportDialog
+      :dialog="importDialog"
+      type="card"
+      :existing-titles="existingTitles"
+      @import="importItems"
+      @update:dialog="importDialog = $event"
     />
   </v-container>
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
-import CardSortingForm from '../components/dialogs/CardSortingForm.vue'
-import { useStore } from 'vuex'
+import { computed, ref } from 'vue'
+import CardSortingForm from './dialogs/CardSortingForm.vue'
+import CardSortingImportDialog from './dialogs/CardSortingImportDialog.vue'
 import { CardSortingStudyOptions } from '../models/CardSortingStudyOptions'
 import { CardSortingStudyCard } from '../models/CardSortingStudyCard'
+
+// The parent owns the unsaved draft. Reading from the store here would
+// overwrite unsaved edits every time this tab is remounted.
+const props = defineProps({
+  cards: {
+    type: Array,
+    default: () => [],
+  },
+  options: {
+    type: Object,
+    default: () => ({}),
+  },
+})
 
 // Emits
 const emit = defineEmits(['change', 'cards', 'options'])
 
-// Store
-const store = useStore()
-
-// Computeds
-const test = computed(() => store.getters.test)
-
 // Variables
-const cards = ref([])
 const editedIndex = ref(-1)
 const card = ref(new CardSortingStudyCard())
 const dialog = ref(false)
-const options = ref(new CardSortingStudyOptions())
+const importDialog = ref(false)
+const existingTitles = computed(() =>
+  props.cards.map((item) => item.title).filter(Boolean),
+)
 const headers = ref([
   {
     title: 'Name',
@@ -171,10 +203,17 @@ const headers = ref([
 ])
 
 // Methods
-const onChange = () => {
+const updateCards = (cards) => {
+  emit('cards', cards)
   emit('change')
-  emit('options', options.value)
-  emit('cards', cards.value)
+}
+
+const updateOption = (key, value) => {
+  emit(
+    'options',
+    new CardSortingStudyOptions({ ...props.options, [key]: value }),
+  )
+  emit('change')
 }
 
 const resetEditor = () => {
@@ -187,6 +226,17 @@ const openCreate = () => {
   dialog.value = true
 }
 
+const openImport = () => {
+  importDialog.value = true
+}
+
+const importItems = (titles) => {
+  updateCards([
+    ...props.cards,
+    ...titles.map((title) => new CardSortingStudyCard({ title })),
+  ])
+}
+
 const onDialogChange = (isOpen) => {
   dialog.value = isOpen
   if (!isOpen) {
@@ -196,43 +246,27 @@ const onDialogChange = (isOpen) => {
 
 const save = (newCardRaw) => {
   const newCard = new CardSortingStudyCard(newCardRaw)
+  const nextCards = [...props.cards]
 
   if (editedIndex.value > -1) {
-    cards.value[editedIndex.value] = newCard
+    nextCards[editedIndex.value] = newCard
   } else {
-    cards.value.push(newCard)
+    nextCards.push(newCard)
   }
 
   resetEditor()
-  onChange()
+  updateCards(nextCards)
 }
 
 const editItem = (item) => {
-  editedIndex.value = cards.value.indexOf(item)
+  editedIndex.value = props.cards.indexOf(item)
   card.value = new CardSortingStudyCard(item)
   dialog.value = true
 }
 
 const deleteItem = (item) => {
-  const index = cards.value.indexOf(item)
-  cards.value.splice(index, 1)
-  onChange()
+  const index = props.cards.indexOf(item)
+  if (index === -1) return
+  updateCards(props.cards.filter((_, i) => i !== index))
 }
-
-const getCards = () => {
-  if (!test.value.testStructure.cardSorting) return
-
-  test.value.testStructure.cardSorting.cards.map((card) => {
-    cards.value.push(new CardSortingStudyCard(card))
-  })
-
-  options.value = new CardSortingStudyOptions(
-    test.value.testStructure.cardSorting.options,
-  )
-  onChange()
-}
-
-onMounted(() => {
-  getCards()
-})
 </script>

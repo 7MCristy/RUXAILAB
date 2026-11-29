@@ -1,18 +1,41 @@
 // imports
 import Controller from '@/app/plugins/firebase/FirebaseFirestoreRepository'
-import { doc, onSnapshot } from 'firebase/firestore'
+import {
+  collection,
+  doc,
+  onSnapshot,
+  query,
+  where,
+  writeBatch,
+} from 'firebase/firestore'
 import { db } from '@/app/plugins/firebase'
-import AnswerController from '../shared/controllers/AnswerController'
 import UserController from '../features/auth/controllers/UserController'
 import { instantiateStudyByType } from '@/shared/constants/methodDefinitions'
 import StudyAnswer from '@/shared/models/StudyAnswer'
 import { getAuth } from 'firebase/auth'
 import { FirebaseFunctionsController } from '@/app/plugins/firebase/FirebaseFunctionsService'
 import Participant from '../shared/models/Participant'
+import {
+  applyStudyUpdatePatch,
+  cloneStudyData,
+  createStudyUpdatePatch,
+} from '@/shared/utils/studyUpdatePatch'
 
 const COLLECTION = 'tests'
-const answerController = new AnswerController()
 const userController = new UserController()
+const studySnapshots = new Map()
+
+const studyData = (study) =>
+  typeof study?.toFirestore === 'function' ? study.toFirestore() : study
+
+const rememberStudy = (study) => {
+  if (study?.id) {
+    const snapshot = cloneStudyData(studyData(study))
+    delete snapshot.id
+    studySnapshots.set(study.id, snapshot)
+  }
+  return study
+}
 
 export default class StudyController extends Controller {
   constructor() {
@@ -21,52 +44,23 @@ export default class StudyController extends Controller {
 
   async createStudy(payload) {
     const createdBy = getAuth().currentUser?.uid ?? null
-    // Create answers doc for test
-    const answerDoc = await answerController.createAnswer(
-      new StudyAnswer({ type: payload.testType, createdBy }),
-    )
+    const studyDoc = doc(collection(db, COLLECTION))
+    const answerDoc = doc(collection(db, 'answers'))
     payload.answersDocId = answerDoc.id
-
-    const studyDoc = await super.create(COLLECTION, payload.toFirestore())
-    try {
-      await answerController.linkAnswerToStudy(answerDoc.id, studyDoc.id)
-    } catch (error) {
-      await Promise.allSettled([
-        super.delete(COLLECTION, studyDoc.id),
-        answerController.delete('answers', answerDoc.id),
-      ])
-      throw error
-    }
+    const study = payload.toFirestore()
+    const answer = new StudyAnswer({
+      type: payload.testType,
+      createdBy,
+      studyId: studyDoc.id,
+    })
+    const batch = writeBatch(db)
+    batch.set(studyDoc, study)
+    batch.set(answerDoc, answer.toFirestore())
+    await batch.commit()
     return studyDoc
   }
   async duplicateStudy(payload) {
-    try {
-      const createdBy = getAuth().currentUser?.uid ?? null
-      const answerDoc = await answerController.createAnswer(
-        new StudyAnswer({ type: payload.test.testType, createdBy }),
-      )
-
-      // Use the correct study type from the payload (already instantiated correctly in SettingsView)
-      const duplicatedStudy = payload.test
-      duplicatedStudy.answersDocId = answerDoc.id
-
-      const studyDoc = await super.create(
-        COLLECTION,
-        duplicatedStudy.toFirestore(),
-      )
-      try {
-        await answerController.linkAnswerToStudy(answerDoc.id, studyDoc.id)
-      } catch (error) {
-        await Promise.allSettled([
-          super.delete(COLLECTION, studyDoc.id),
-          answerController.delete('answers', answerDoc.id),
-        ])
-        throw error
-      }
-      return studyDoc
-    } catch (error) {
-      throw error
-    }
+    return this.createStudy(payload.test)
   }
 
   async deleteStudy(payload) {
@@ -96,6 +90,7 @@ export default class StudyController extends Controller {
         payload.id,
       )
       await super.delete(COLLECTION, payload.id)
+      studySnapshots.delete(payload.id)
     } catch (error) {
       throw error
     }
@@ -104,17 +99,46 @@ export default class StudyController extends Controller {
   async updateStudy(payload) {
     try {
       const { id, ...partialStudy } = payload
-      const study =
-        typeof payload.toFirestore === 'function'
-          ? payload.toFirestore()
-          : partialStudy
+      const isFullStudy = typeof payload.toFirestore === 'function'
+      const study = isFullStudy ? payload.toFirestore() : partialStudy
+      const previousStudy = studySnapshots.get(id)
+      const studyPatch = previousStudy
+        ? isFullStudy
+          ? createStudyUpdatePatch(previousStudy, study)
+          : Object.entries(study)
+              .filter(([field]) => field !== 'id')
+              .map(([field, value]) =>
+                value === undefined
+                  ? { path: [field], delete: true }
+                  : { path: [field], value: cloneStudyData(value) },
+              )
+        : null
 
       const response =
         await FirebaseFunctionsController.callHttpsCallableFunction(
           'updateStudyWithAudit',
-          { studyId: id, study },
+          {
+            studyId: id,
+            study: studyPatch ? {} : study,
+            ...(studyPatch ? { studyPatch } : {}),
+          },
         )
-      return response.data
+
+      let rebasedStudy
+      if (studyPatch) {
+        const latestStudy = studySnapshots.get(id) ?? previousStudy
+        const updatedStudy = applyStudyUpdatePatch(latestStudy, studyPatch)
+        studySnapshots.set(id, updatedStudy)
+        rebasedStudy = instantiateStudyByType(updatedStudy.testType, {
+          ...updatedStudy,
+          id,
+        })
+      }
+
+      return {
+        ...response.data,
+        ...(rebasedStudy ? { rebasedStudy } : {}),
+      }
     } catch (e) {
       throw e
     }
@@ -128,9 +152,9 @@ export default class StudyController extends Controller {
           studyId: payload.studyId ?? payload.test?.id,
           action: 'accept',
           membershipType: payload.membershipType,
-          targetUserId: payload?.cooperator.id,
-          targetEmail: payload?.cooperator.email,
-          role: payload.role,
+          targetUserId: payload?.cooperator?.id,
+          targetEmail: payload?.cooperator?.email,
+          ...(payload.inviteToken ? { inviteToken: payload.inviteToken } : {}),
         },
       )
     return response.data
@@ -141,7 +165,7 @@ export default class StudyController extends Controller {
     if (!res.exists()) return null
 
     const rawData = Object.assign({ id: res.id }, res.data())
-    return instantiateStudyByType(rawData.testType, rawData)
+    return rememberStudy(instantiateStudyByType(rawData.testType, rawData))
   }
 
   async getStudyForSession({ studyId, sessionId }) {
@@ -163,7 +187,7 @@ export default class StudyController extends Controller {
     const res = await super.query(COLLECTION, q)
     return res.docs.map((t) => {
       const rawData = Object.assign({ id: t.id }, t.data())
-      return instantiateStudyByType(rawData.testType, rawData)
+      return rememberStudy(instantiateStudyByType(rawData.testType, rawData))
     })
   }
 
@@ -171,7 +195,7 @@ export default class StudyController extends Controller {
     try {
       const response = await super.readAll('tests')
       const res = response.map((data) => {
-        return instantiateStudyByType(data.testType, data)
+        return rememberStudy(instantiateStudyByType(data.testType, data))
       })
       return res
     } catch (err) {
@@ -213,8 +237,24 @@ export default class StudyController extends Controller {
       if (doc.exists()) {
         const rawData = Object.assign({ id: doc.id }, doc.data())
         const study = instantiateStudyByType(rawData.testType, rawData)
+        rememberStudy(study)
         callback(study)
       }
     })
+  }
+
+  // Fires onCreated when a calibration is saved for authId (logged-in or anonymous) after subscribing
+  subscribeToCalibration(authId, onCreated) {
+    let firstSnapshot = true
+    return onSnapshot(
+      query(collection(db, 'calibrations'), where('userId', '==', authId)),
+      (snapshot) => {
+        if (firstSnapshot) {
+          firstSnapshot = false
+          return
+        }
+        if (snapshot.docChanges().some((c) => c.type === 'added')) onCreated()
+      },
+    )
   }
 }

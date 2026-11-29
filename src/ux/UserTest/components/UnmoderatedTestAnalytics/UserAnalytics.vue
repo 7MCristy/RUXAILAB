@@ -136,35 +136,81 @@
           :key="'col-task-' + i"
           #[`item.task_${i}`]="{ item }"
         >
-          <div class="d-flex flex-column align-center py-2">
+          <div class="task-result-cell d-flex flex-column align-center py-2">
             <v-chip
               size="x-small"
-              :color="item[`task_${i}`]?.completed ? 'success' : 'error'"
+              :color="
+                item[`task_${i}`]?.completed
+                  ? 'success'
+                  : item[`task_${i}`]?.attempted
+                    ? 'error'
+                    : 'grey'
+              "
               variant="tonal"
-              class="mb-2 text-uppercase font-weight-medium"
+              class="task-status-chip text-uppercase font-weight-medium"
               :prepend-icon="
                 item[`task_${i}`]?.completed
                   ? 'mdi-check-circle'
-                  : 'mdi-close-circle'
+                  : item[`task_${i}`]?.attempted
+                    ? 'mdi-progress-close'
+                    : 'mdi-minus-circle-outline'
               "
             >
               {{
                 item[`task_${i}`]?.completed
                   ? $t('analytics.completed')
-                  : $t('analytics.notCompleted')
+                  : item[`task_${i}`]?.attempted
+                    ? $t('analytics.couldNotFinish')
+                    : $t('analytics.notStarted')
               }}
             </v-chip>
-            <span
-              class="text-caption"
-              :class="{ 'text-grey-500': !item[`task_${i}`]?.timeSeconds }"
-            >
-              {{ $t('analytics.timeTaken') }}:
-              {{
-                item[`task_${i}`]?.timeSeconds
-                  ? formatTime(item[`task_${i}`].timeSeconds)
-                  : '-'
-              }}
-            </span>
+            <div class="task-time-cell d-flex flex-column align-center">
+              <div class="task-time-line">
+                <span class="text-caption text-medium-emphasis">
+                  {{ $t('analytics.timeTaken') }}:
+                </span>
+                <span class="text-caption font-weight-medium">
+                  {{
+                    item[`task_${i}`]?.timeSeconds
+                      ? formatTime(item[`task_${i}`].timeSeconds)
+                      : '-'
+                  }}
+                </span>
+              </div>
+              <div class="task-time-line">
+                <span class="text-caption text-medium-emphasis">
+                  {{ $t('analytics.estimatedTime') }}:
+                </span>
+                <span class="text-caption font-weight-medium">
+                  {{
+                    item[`task_${i}`]?.estimatedTimeSeconds != null
+                      ? formatTime(item[`task_${i}`].estimatedTimeSeconds)
+                      : '-'
+                  }}
+                </span>
+              </div>
+              <div class="task-comparison-slot">
+                <v-chip
+                  v-if="item[`task_${i}`]?.timeComparison"
+                  size="x-small"
+                  :color="
+                    item[`task_${i}`].timeComparison === 'over'
+                      ? 'error'
+                      : 'primary'
+                  "
+                  variant="tonal"
+                >
+                  {{
+                    $t(
+                      item[`task_${i}`].timeComparison === 'over'
+                        ? 'analytics.overEstimate'
+                        : 'analytics.withinEstimate',
+                    )
+                  }}
+                </v-chip>
+                <span v-else class="text-caption text-medium-emphasis">-</span>
+              </div>
+            </div>
           </div>
         </template>
 
@@ -174,19 +220,26 @@
               <div class="d-flex align-center mb-1">
                 <v-chip
                   size="x-small"
-                  color="primary"
+                  :color="getEffectivenessColor(item.effectiveness)"
                   variant="tonal"
                   class="mr-2 font-weight-medium"
                 >
                   {{ $t('analytics.effectiveness') }}: {{ item.effectiveness }}%
                 </v-chip>
+              </div>
+              <div class="d-flex align-center mb-1">
                 <v-chip
                   size="x-small"
-                  color="secondary"
+                  :color="getEfficiencyColor(item.efficiency)"
                   variant="tonal"
                   class="font-weight-medium"
                 >
-                  {{ $t('analytics.efficiency') }}: {{ item.efficiency }} t/min
+                  {{ $t('analytics.efficiency') }}:
+                  {{
+                    item.efficiency === null
+                      ? $t('analytics.noData')
+                      : `${item.efficiency.toFixed(1)}%`
+                  }}
                 </v-chip>
               </div>
               <div class="text-caption text-grey-600">
@@ -199,7 +252,7 @@
           </div>
         </template>
 
-        <template #item.invited="{ item }">
+        <!-- <template #item.invited="{ item }">
           <v-chip
             :color="item.invited ? 'success' : 'grey'"
             :prepend-icon="item.invited ? 'mdi-check' : 'mdi-close'"
@@ -208,7 +261,7 @@
           >
             {{ item.invited ? $t('analytics.yes') : $t('analytics.no') }}
           </v-chip>
-        </template>
+        </template> -->
 
         <template #item.actions="{ item }">
           <v-menu location="bottom end" transition="fade-transition">
@@ -225,7 +278,9 @@
             </template>
             <v-list density="compact" class="py-0">
               <v-list-item prepend-icon="mdi-eye" @click="viewAnswers(item)">
-                <v-list-item-title>Task detail</v-list-item-title>
+                <v-list-item-title>
+                  {{ $t('analytics.testDetails.taskDetail') }}
+                </v-list-item-title>
               </v-list-item>
             </v-list>
           </v-menu>
@@ -242,7 +297,7 @@
     >
       <v-card>
         <v-toolbar color="primary" class="pl-3">
-          <span class="text-h5">Test Details</span>
+          <span class="text-h5">{{ $t('analytics.testDetails.title') }}</span>
           <v-spacer />
           <v-btn
             color="white"
@@ -250,7 +305,7 @@
             prepend-icon="mdi-close"
             @click="showDialog = false"
           >
-            Close
+            {{ $t('buttons.close') }}
           </v-btn>
         </v-toolbar>
         <v-card-text class="dialog-body">
@@ -283,7 +338,7 @@
                 class="section-col"
               >
                 <div class="section-card">
-                  <div class="section-title">Pre-Test</div>
+                  <div class="section-title">{{ $t('analytics.preTest') }}</div>
                   <v-divider class="my-2" />
                   <div class="qa-grid">
                     <div
@@ -319,7 +374,9 @@
                 class="section-col"
               >
                 <div class="section-card">
-                  <div class="section-title">Post-Test</div>
+                  <div class="section-title">
+                    {{ $t('analytics.postTest') }}
+                  </div>
                   <v-divider class="my-2" />
                   <div class="qa-grid">
                     <div
@@ -356,7 +413,7 @@
                 <div class="section-card">
                   <div class="section-title d-flex align-center">
                     <span>
-                      Tasks
+                      {{ $t('analytics.tasks') }}
                       <span class="text-caption font-weight-regular ml-2"
                         >({{ testStructure.userTasks.length }})</span
                       >
@@ -371,46 +428,62 @@
                         sortable: false,
                         width: 72,
                       },
-                      { title: 'Task', key: 'taskName', sortable: false },
                       {
-                        title: 'Answer type',
+                        title: $t('analytics.taskLabel'),
+                        key: 'taskName',
+                        sortable: false,
+                      },
+                      {
+                        title: $t('analytics.testDetails.answerType'),
                         key: 'taskTypeLabel',
                         sortable: false,
                         width: 170,
                       },
                       {
-                        title: 'Tip',
+                        title: $t('analytics.testDetails.tip'),
                         key: 'tipUsage',
                         sortable: false,
                         width: 130,
                       },
                       {
-                        title: 'Completion',
+                        title: $t('analytics.testDetails.completion'),
                         key: 'statusLabel',
                         sortable: false,
                         width: 150,
                       },
                       {
-                        title: 'Answer',
+                        title: $t('analytics.testDetails.answer'),
                         key: 'answerPreview',
                         sortable: false,
                       },
                       {
-                        title: 'Observations',
+                        title: $t('analytics.testDetails.observations'),
                         key: 'observationPreview',
                         sortable: false,
                       },
                       {
-                        title: 'Recordings',
+                        title: $t('analytics.testDetails.recordings'),
                         key: 'recordings',
                         sortable: false,
                         width: 180,
                       },
                       {
-                        title: 'Time',
+                        title: $t('analytics.testDetails.time'),
                         key: 'timeLabel',
                         sortable: false,
                         width: 110,
+                      },
+                      {
+                        title: $t('analytics.estimatedTime'),
+                        key: 'estimatedTimeLabel',
+                        sortable: false,
+                        width: 140,
+                      },
+                      {
+                        title: $t('analytics.timeComparison'),
+                        key: 'timeComparisonLabel',
+                        sortable: false,
+                        width: 160,
                       },
                     ]"
                     :items="taskSummaryRows"
@@ -438,7 +511,7 @@
                           {{ item.taskName }}
                         </div>
                         <div class="text-caption text-grey-600">
-                          {{ item.taskType || 'Task' }}
+                          {{ item.taskType || $t('analytics.taskLabel') }}
                         </div>
                       </button>
                     </template>
@@ -535,6 +608,26 @@
                         {{ item.timeLabel }}
                       </div>
                     </template>
+
+                    <template #item.estimatedTimeLabel="{ item }">
+                      <div class="font-weight-medium text-grey-900">
+                        {{ item.estimatedTimeLabel }}
+                      </div>
+                    </template>
+
+                    <template #item.timeComparisonLabel="{ item }">
+                      <v-chip
+                        v-if="item.timeComparison"
+                        size="small"
+                        variant="tonal"
+                        :color="
+                          item.timeComparison === 'over' ? 'error' : 'primary'
+                        "
+                      >
+                        {{ item.timeComparisonLabel }}
+                      </v-chip>
+                      <span v-else class="text-medium-emphasis">-</span>
+                    </template>
                   </v-data-table>
 
                   <SessionAnalyticsDialog
@@ -544,13 +637,19 @@
                     :selected-task="taskSelect"
                     :selected-task-name="taskSummaryRows[taskSelect]?.taskName"
                     :task-id="taskSummaryRows[taskSelect]?.taskId"
-                    :has-audio-record="
-                      taskSummaryRows[taskSelect]?.hasAudioRecord
-                    "
                     :answers-doc-id="answersDocId"
                     :task-definitions="testStructure.userTasks || []"
                     :test-answer="answers[dialogItem.userDocId]"
                     :from-eye-tracking="true"
+                    :participant="{
+                      fullName: dialogItem.fullName,
+                      email: dialogItem.email,
+                    }"
+                    :task-summary="taskSummaryRows[taskSelect] || null"
+                    :task-count="taskSummaryRows.length"
+                    :task-names="taskSummaryRows.map((row) => row.taskName)"
+                    :start-time="deepLinkStartTime"
+                    @navigate="onDialogNavigate"
                   />
                 </div>
               </v-col>
@@ -571,11 +670,16 @@
 <script setup>
 import { ref, computed, watch } from 'vue'
 import { useStore } from 'vuex'
+import { useRoute, useRouter } from 'vue-router'
 import { formatTime } from '@/shared/utils/timeUtils'
 import TaskDetailsModal from './TaskDetailsModal.vue'
 import SessionAnalyticsDialog from '../dialogs/SessionAnalyticsDialog.vue'
 import { useI18n } from 'vue-i18n'
 import { useFilterDefinitions } from './useFilterDefinitions'
+import {
+  getAverageTaskEfficiencyPercentage,
+  getTimeEfficiencyPercentage,
+} from '../../utils/taskAnalytics'
 
 const { t } = useI18n()
 
@@ -623,7 +727,7 @@ const onFilterChange = (idx, val) => {
 }
 
 const hasActiveFilters = computed(() => {
-  const someFilters = Object.entries(selectedFilters.value).some(([v]) => {
+  const someFilters = Object.entries(selectedFilters.value).some(([_k, v]) => {
     if (Array.isArray(v)) return v.length && !v.includes(ALL_VALUE)
     return !!v // texto
   })
@@ -671,12 +775,12 @@ const taskColumns = computed(() => testStructure.value?.userTasks || [])
 
 const getTaskTypeLabel = (taskType) => {
   const labels = {
-    'no-answer': 'No answer',
+    'no-answer': t('analytics.testDetails.noAnswer'),
     'text-area': t('switches.textArea'),
     'post-test': t('switches.postTest'),
     'post-form': t('switches.postForm'),
     'nasa-tlx': t('switches.nasa'),
-    sus: t('sus'),
+    sus: t('switches.sus'),
     'tam-1': 'TAM-1',
     'tam-2': 'TAM-2',
     'tam-3': 'TAM-3',
@@ -794,21 +898,18 @@ const getTaskRecordings = (taskAnswer, taskDefinition) => {
       key: 'audio',
       label: 'Audio',
       icon: 'mdi-microphone',
-      active:
-        !!taskDefinition?.hasAudioRecord ||
-        !!taskAnswer?.audioRecordURL ||
-        !!taskAnswer?.moderatorAudioURL,
+      active: !!taskAnswer?.audioRecordURL || !!taskAnswer?.moderatorAudioURL,
     },
     {
       key: 'screen',
-      label: 'Screen',
+      label: t('analytics.testDetails.screen'),
       icon: 'mdi-monitor-screenshot',
       active:
         !!taskDefinition?.hasScreenRecord || !!taskAnswer?.screenRecordURL,
     },
     {
       key: 'webcam',
-      label: 'Webcam',
+      label: t('analytics.testDetails.webcam'),
       icon: 'mdi-camera',
       active: !!taskDefinition?.hasCamRecord || !!taskAnswer?.webcamRecordURL,
     },
@@ -843,6 +944,17 @@ const taskSummaryRows = computed(() => {
     const completed = !!taskAnswer?.completed
     const attempted = !!taskAnswer?.attempted
     const taskTimeSeconds = Math.floor((taskAnswer?.taskTime || 0) / 1000)
+    const estimatedMinutes = Number(taskDefinition?.estimatedTime)
+    const estimatedTimeSeconds =
+      Number.isFinite(estimatedMinutes) && estimatedMinutes > 0
+        ? estimatedMinutes * 60
+        : null
+    const timeComparison =
+      taskTimeSeconds > 0 && estimatedTimeSeconds !== null
+        ? taskTimeSeconds > estimatedTimeSeconds
+          ? 'over'
+          : 'within'
+        : null
     const tipPressCount = Number(taskAnswer?.tipPressCount || 0)
     const hasTipAvailable = !!taskDefinition?.taskTip
 
@@ -857,24 +969,32 @@ const taskSummaryRows = computed(() => {
       answerPreview: getTaskAnswerPreview(taskAnswer, taskDefinition),
       observationPreview: observationText,
       hasObservations: observationText !== '-',
-      hasAudioRecord: !!taskDefinition?.hasAudioRecord,
       tipPressCount,
       hasTipAvailable,
       tipUsage:
         tipPressCount > 0
           ? `${tipPressCount} press${tipPressCount === 1 ? '' : 'es'}`
-          : 'Not used',
+          : t('analytics.testDetails.notUsed'),
       recordings: getTaskRecordings(taskAnswer, taskDefinition),
       completed,
       attempted,
       statusLabel: completed
         ? t('analytics.completed')
         : attempted
-          ? t('analytics.notCompleted')
-          : '-',
+          ? t('analytics.couldNotFinish')
+          : t('analytics.notStarted'),
       statusColor: completed ? 'success' : attempted ? 'warning' : 'grey',
       timeSeconds: taskTimeSeconds,
       timeLabel: formatTime(taskTimeSeconds),
+      estimatedTimeLabel:
+        estimatedTimeSeconds !== null ? formatTime(estimatedTimeSeconds) : '-',
+      timeComparison,
+      timeComparisonLabel:
+        timeComparison === 'over'
+          ? t('analytics.overEstimate')
+          : timeComparison === 'within'
+            ? t('analytics.withinEstimate')
+            : '-',
       rawTaskAnswer: taskAnswer,
     }
   })
@@ -892,12 +1012,12 @@ const tableHeaders = computed(() => {
     { title: t('analytics.user'), key: 'user', sortable: false },
     { title: t('analytics.summary'), key: 'tasks', sortable: false },
     ...dynamicTaskHeaders,
-    {
-      title: t('analytics.invite'),
-      key: 'invited',
-      sortable: false,
-      width: 90,
-    },
+    // {
+    //   title: t('analytics.invite'),
+    //   key: 'invited',
+    //   sortable: false,
+    //   width: 90,
+    // },
     {
       title: t('analytics.actions'),
       key: 'actions',
@@ -912,6 +1032,7 @@ const tableData = computed(() => {
     const userTasks = testStructure.value?.userTasks || []
     let completedCount = 0
     let totalTimeSeconds = 0
+    const taskEfficiencies = []
     const row = {
       identifier: idx + 1,
       fullName: session.fullName || 'Sin nombre',
@@ -931,21 +1052,46 @@ const tableData = computed(() => {
         session.tasks?.[userTasks[i]?.taskId] ||
         {}
       const completed = !!task.completed
+      const attempted = !!task.attempted
       const timeMs = task.taskTime || 0
       const timeSeconds = Math.floor(timeMs / 1000)
+      const estimatedMinutes = Number(userTasks[i]?.estimatedTime)
+      const estimatedTimeSeconds =
+        Number.isFinite(estimatedMinutes) && estimatedMinutes > 0
+          ? estimatedMinutes * 60
+          : null
       if (completed) completedCount += 1
       totalTimeSeconds += timeSeconds
-      row[`task_${i}`] = { completed, timeSeconds }
+      if (
+        completed &&
+        task.success !== false &&
+        estimatedTimeSeconds !== null
+      ) {
+        const taskEfficiency = getTimeEfficiencyPercentage(
+          timeSeconds / 60,
+          estimatedTimeSeconds / 60,
+        )
+        if (taskEfficiency !== null) taskEfficiencies.push(taskEfficiency)
+      }
+      row[`task_${i}`] = {
+        completed,
+        attempted,
+        timeSeconds,
+        estimatedTimeSeconds,
+        timeComparison:
+          timeSeconds > 0 && estimatedTimeSeconds !== null
+            ? timeSeconds > estimatedTimeSeconds
+              ? 'over'
+              : 'within'
+            : null,
+      }
     })
 
     const totalTasks = userTasks.length || 0
     const effectiveness = totalTasks
       ? Math.round((completedCount / totalTasks) * 100)
       : 0
-    const efficiency =
-      totalTimeSeconds > 0
-        ? (completedCount / (totalTimeSeconds / 60)).toFixed(2)
-        : '0.00'
+    const efficiency = getAverageTaskEfficiencyPercentage(taskEfficiencies)
 
     return {
       ...row,
@@ -957,6 +1103,19 @@ const tableData = computed(() => {
     }
   })
 })
+
+const getEffectivenessColor = (effectiveness) => {
+  if (effectiveness >= 80) return 'success'
+  if (effectiveness >= 50) return 'warning'
+  return 'error'
+}
+
+const getEfficiencyColor = (efficiency) => {
+  if (!Number.isFinite(efficiency)) return 'grey'
+  if (efficiency >= 100) return 'success'
+  if (efficiency >= 80) return 'warning'
+  return 'error'
+}
 
 const openSessionAnalyticsDialog = () => {
   showSessionAnalyticsDialog.value = true
@@ -974,6 +1133,52 @@ const viewAnswers = (item) => {
   dialogItem.value = item
   showDialog.value = true
 }
+
+const route = useRoute()
+const router = useRouter()
+const deepLinkStartTime = ref(0)
+const DEEP_LINK_KEYS = ['participant', 'task', 't']
+
+// Accepts plain seconds ("84") or clock notation ("1:24", "1:01:24").
+function parseDeepLinkTime(value) {
+  if (typeof value !== 'string' || !value.trim()) return 0
+  const parts = value.trim().split(':').map(Number)
+  if (parts.some((part) => !Number.isFinite(part) || part < 0)) return 0
+  return parts.reduce((total, part) => total * 60 + part, 0)
+}
+
+function onDialogNavigate(index) {
+  deepLinkStartTime.value = 0
+  selectTask(index)
+}
+
+watch(showSessionAnalyticsDialog, (isOpen) => {
+  if (!isOpen) deepLinkStartTime.value = 0
+})
+
+// Opens /answer/:id?participant=<userDocId>&task=<n>&t=<time> once the
+// participant rows are available, then removes the params from the URL.
+watch(
+  [() => route.query.participant, tableData],
+  ([participant, rows]) => {
+    if (typeof participant !== 'string' || !participant) return
+    const row = rows.find((item) => item.userDocId === participant)
+    if (!row) return
+
+    const taskNumber = Number.parseInt(route.query.task, 10)
+    deepLinkStartTime.value = parseDeepLinkTime(route.query.t)
+    viewAnswers(row)
+    selectTask(
+      Number.isInteger(taskNumber) && taskNumber > 0 ? taskNumber - 1 : 0,
+      true,
+    )
+
+    const query = { ...route.query }
+    DEEP_LINK_KEYS.forEach((key) => delete query[key])
+    router.replace({ query }).catch(() => {})
+  },
+  { immediate: true },
+)
 
 const showTaskDetails = (session) => {
   const tasksWithNames = {}
@@ -1072,6 +1277,39 @@ watch(
   font-size: 13px;
   color: #111827;
   word-break: break-word;
+}
+
+.task-result-cell {
+  min-width: 128px;
+}
+
+.task-status-chip {
+  width: 120px;
+  min-height: 24px;
+  justify-content: center;
+  white-space: nowrap;
+}
+
+.task-time-cell {
+  min-height: 62px;
+  justify-content: flex-start;
+  line-height: 14px;
+}
+
+.task-time-line {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 16px;
+  white-space: nowrap;
+}
+
+.task-comparison-slot {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 20px;
 }
 
 .task-detail {

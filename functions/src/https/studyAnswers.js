@@ -1,12 +1,5 @@
 import { admin, functions } from '../core/firebase/f.firebase.js'
-
-const ROLE = Object.freeze({
-  ADMIN: 0,
-  EVALUATOR: 1,
-  OBSERVATOR: 3,
-  MANAGER: 4,
-  USER: 5,
-})
+import { resolveStudyRole, ROLE } from '../shared/auth/studyAccess.js'
 
 const error = (code, message) =>
   new functions.https.HttpsError(code, message)
@@ -18,22 +11,19 @@ const normalizeStudyType = (type) => {
   return normalized === 'HEURISTICS' ? 'HEURISTIC' : normalized
 }
 
-const roleFor = (study, uid) => study?.studyRoleMap?.[uid] ?? null
-
 const canAnswerStudy = ({ study, uid, isSuperAdmin = false }) => {
   const studyType = normalizeStudyType(study?.testType)
-  const role = roleFor(study, uid)
+  const role = resolveStudyRole(study, uid, isSuperAdmin)
 
   return (
     study?.isPublic === true ||
-    isSuperAdmin ||
-    study?.testAdmin?.userDocId === uid ||
     role === ROLE.ADMIN ||
     role === ROLE.MANAGER ||
     (studyType === 'USER' &&
       (role === ROLE.USER ||
         (role === ROLE.OBSERVATOR && study?.subType === 'USER_MODERATED'))) ||
-    (studyType === 'HEURISTIC' && role === ROLE.EVALUATOR)
+    (studyType === 'HEURISTIC' && role === ROLE.EVALUATOR) ||
+    (studyType === 'CARD_SORTING' && role === ROLE.EVALUATOR)
   )
 }
 
@@ -59,6 +49,14 @@ export const getOwnAnswerPayload = ({ answerId, answer, study, uid }) => {
     return {
       ...base,
       heuristicAnswers: ownAnswer ? { [uid]: ownAnswer } : {},
+    }
+  }
+
+  if (type === 'CARD_SORTING') {
+    const ownAnswer = answer?.cardSortingAnswers?.[uid]
+    return {
+      ...base,
+      cardSortingAnswers: ownAnswer ? { [uid]: ownAnswer } : {},
     }
   }
 

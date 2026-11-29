@@ -11,6 +11,7 @@ import {
   getStudyFallbackPath,
   hasStudyCapability,
   resolveStudyAccess,
+  usesTestViewToken,
 } from '@/shared/utils/studyAccessPolicy'
 import { buildSignInPath } from '@/shared/utils/authRedirect'
 
@@ -27,6 +28,7 @@ export function getStudyRouteBase(study) {
     return 'userTest/moderated'
   }
   if (studyType === STUDY_TYPES.USER) return 'userTest/unmoderated'
+  if (studyType === STUDY_TYPES.CARD_SORTING) return 'cardSorting'
   if (studyType === STUDY_TYPES.FOCUS_GROUP) return 'focusGroup'
 
   return ''
@@ -35,12 +37,23 @@ export function getStudyRouteBase(study) {
 const isFocusGroupStudy = (study) =>
   normalizeStudyType(study?.testType) === STUDY_TYPES.FOCUS_GROUP
 
+export function supportsStudyPreview(study) {
+  const studyType = normalizeStudyType(study?.testType)
+  return (
+    studyType === STUDY_TYPES.HEURISTIC ||
+    studyType === STUDY_TYPES.CARD_SORTING ||
+    (studyType === STUDY_TYPES.USER &&
+      study?.subType !== USER_STUDY_SUBTYPES.MODERATED)
+  )
+}
+
 export function getTestViewAccessRedirect({
   study,
   user,
   token,
   invitation = null,
   redirectTo = '',
+  preview = false,
 }) {
   if (!study) return '/admin'
 
@@ -61,6 +74,13 @@ export function getTestViewAccessRedirect({
    */
   if (!user && !isAnonymousInvitation) {
     return buildSignInPath(redirectTo)
+  }
+
+  if (preview) {
+    if (!hasStudyCapability(study, user, C.DASHBOARD_VIEW)) return '/admin'
+    return supportsStudyPreview(study)
+      ? null
+      : getStudyFallbackPath(study, user, routeBase)
   }
 
   if (isModeratedUserStudy && !token && !study?.isPublic) {
@@ -139,9 +159,9 @@ export function getAcceptedInvitationDestination({ study, user }) {
   const studyType = normalizeStudyType(study?.testType)
   const answersByRole =
     studyType === STUDY_TYPES.USER && access.role === STUDY_ROLE.USER
+  const userId = usesTestViewToken(study) ? user?.id || user?.uid : null
 
   if (answersByRole) {
-    const userId = user?.id || user?.uid
     return {
       name: 'TestView',
       params: {
@@ -154,7 +174,6 @@ export function getAcceptedInvitationDestination({ study, user }) {
   const destination = getCommunityStudyDestination({ study, user })
   if (!destination || destination.name !== 'TestView') return destination
 
-  const userId = user?.id || user?.uid
   return {
     ...destination,
     params: {
@@ -200,9 +219,17 @@ const NAVIGATION_ITEMS = Object.freeze([
     path: ({ type, id }) => `/${type}/edit/${id}`,
   },
   {
-    title: 'Answer',
+    title: 'Preview',
     group: 'evaluation',
     icon: ICONS.PREVIEW,
+    capability: C.DASHBOARD_VIEW,
+    visible: supportsStudyPreview,
+    path: ({ id }) => `/preview/${id}`,
+  },
+  {
+    title: 'Answer',
+    group: 'evaluation',
+    icon: ICONS.DOCUMENT,
     capability: C.STUDY_ANSWER,
     path: ({ id, previewPath }) => previewPath ?? `/testview/${id}`,
     visible: (study) =>
@@ -241,8 +268,6 @@ const NAVIGATION_ITEMS = Object.freeze([
     group: 'administration',
     icon: 'mdi-text-box-search-outline',
     capability: C.LOGS_VIEW,
-    // Focus Group does not have a logs view yet.
-    visible: (study) => !isFocusGroupStudy(study),
     path: ({ type, id }) => `/${type}/logs/${id}`,
   },
   {

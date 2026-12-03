@@ -44,16 +44,17 @@ describe('parseHeuristicBlocksGeneric — formatos de etiqueta', () => {
   })
 
   it.each([
-    ['cierre sin corchetes (/ETIQUETA, visto en Gemini)', bracketlessCloseBlock],
+    [
+      'cierre sin corchetes (/ETIQUETA, visto en Gemini)',
+      bracketlessCloseBlock,
+    ],
     ['viñeta + negrita + dos puntos (visto en Qwen)', boldColonBlock],
   ])('tolera %s sin perder contenido ni dejar restos', (_, builder) => {
     const blocks = parseHeuristicBlocksGeneric(builder(1) + '\n\n' + builder(2))
     expect(heuristicCoverageProblems(blocks, [1, 2])).toEqual([])
     expect(blocks[0].estadoActual).toBe('Estado de H1.')
     expect(blocks[1].resumenEjecutivo).toBe('Resumen de H2.')
-    expect(
-      leakProblems({ analisis_heuristico_blocks: blocks }),
-    ).toEqual([])
+    expect(leakProblems({ analisis_heuristico_blocks: blocks })).toEqual([])
   })
 
   it('tolera etiquetas sin guion bajo ([ESTADOACTUAL]) y en singular', () => {
@@ -69,6 +70,13 @@ describe('parseHeuristicBlocksGeneric — formatos de etiqueta', () => {
     const text = wellFormedAnalysis([1, 2]) + '\n\n' + wellFormedBlock(1)
     const blocks = parseHeuristicBlocksGeneric(text)
     expect(blocks.map((b) => b.id)).toEqual(['H1', 'H2'])
+  })
+
+  it('si la primera aparición está vacía, usa la repetición con contenido', () => {
+    const text = 'H1\n\n' + wellFormedBlock(2) + '\n\n' + wellFormedBlock(1)
+    const blocks = parseHeuristicBlocksGeneric(text)
+    expect(blocks.map((b) => b.id)).toEqual(['H1', 'H2'])
+    expect(blocks[0].estadoActual).toBe('Estado de H1.')
   })
 
   it('si no hay etiquetas, conserva el texto como análisis general', () => {
@@ -185,10 +193,7 @@ describe('assembleOllamaReport', () => {
   })
 
   it('quita las etiquetas "Síntesis:"/"Roadmap:" de la conclusión', () => {
-    const sections = assembleOllamaReport(
-      { conclusion: QWEN_CONCLUSION },
-      meta,
-    )
+    const sections = assembleOllamaReport({ conclusion: QWEN_CONCLUSION }, meta)
     expect(sections.conclusion).toBe(
       'El sistema presenta una base sólida.\nPriorizar las heurísticas críticas.',
     )

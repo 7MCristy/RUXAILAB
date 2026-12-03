@@ -5,7 +5,11 @@
  */
 
 import { buildOllamaPlan } from '@/ux/Heuristic/utils/aiReportPromptOllama'
-import { assembleOllamaReport } from '@/ux/Heuristic/utils/ollamaResponseParser'
+import {
+  assembleOllamaReport,
+  blockHasContent,
+  parseOllamaHeuristicBatch,
+} from '@/ux/Heuristic/utils/ollamaResponseParser'
 import { researchWebsite } from '../webSearchService'
 import { OLLAMA_TIMEOUT_MS, ENABLE_WEB_RESEARCH } from './aiConfig'
 
@@ -157,11 +161,32 @@ export async function generateAiReportWithOllama(
     return content
   }
 
+  /**
+   * Heurísticas que el lote debía analizar y no aparecen (o aparecen sin
+   * contenido) en el texto devuelto. Solo aplica a las llamadas de lote,
+   * que llevan `expectedPositions`; para el resto devuelve [].
+   */
+  function missingPositions(call, text) {
+    if (!call.expectedPositions?.length) return []
+    const found = new Set(
+      parseOllamaHeuristicBatch(text, plan.meta.sortedByImpact || [])
+        .filter(blockHasContent)
+        .map((b) => b.index + 1),
+    )
+    return call.expectedPositions.filter((p) => !found.has(p))
+  }
+
   async function callWithRetry(call, workerId) {
     const taskIndex = plan.calls.findIndex((c) => c.key === call.key)
     console.log(
       `[Ollama] 📌 Worker ${workerId} tomó tarea ${taskIndex + 1}/${plan.calls.length}: ${call.key}`,
     )
+
+    // Texto acumulado de los intentos que respondieron pero dejaron
+    // heurísticas sin analizar. Se concatena con el siguiente intento: el
+    // parser se queda con la primera aparición de cada H{n}, así que lo que
+    // ya estaba bien se conserva y el reintento solo rellena lo que faltaba.
+    let partial = null
 
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
       try {
@@ -169,24 +194,47 @@ export async function generateAiReportWithOllama(
           `[Ollama] ⏱️ Worker ${workerId} → ${call.key}: intento ${attempt}/${MAX_ATTEMPTS}...`,
         )
         const content = await callOllamaOnce(call, workerId)
-        console.log(
-          `[Ollama] ✅ Worker ${workerId} → ${call.key}: ÉXITO (intento ${attempt})`,
+        const merged = partial ? `${partial}\n\n${content}` : content
+        const missing = missingPositions(call, merged)
+        if (missing.length === 0) {
+          console.log(
+            `[Ollama] ✅ Worker ${workerId} → ${call.key}: ÉXITO (intento ${attempt})`,
+          )
+          return { key: call.key, content: merged, error: null }
+        }
+        partial = merged
+        console.warn(
+          `[Ollama] ⚠️ Worker ${workerId} → ${call.key}: lote incompleto en el intento ${attempt}/${MAX_ATTEMPTS}, faltan ${missing.map((p) => `H${p}`).join(', ')}`,
         )
-        return { key: call.key, content, error: null }
       } catch (err) {
         console.warn(
           `[Ollama] ⚠️ Worker ${workerId} → ${call.key}: FALLO intento ${attempt}/${MAX_ATTEMPTS}:`,
           err.message,
         )
-        if (attempt < MAX_ATTEMPTS) {
-          const waitMs = 2000 * attempt
-          console.log(
-            `[Ollama] ⏳ Worker ${workerId} → ${call.key}: Esperando ${waitMs}ms antes de reintentar...`,
-          )
-          await new Promise((r) => setTimeout(r, waitMs))
-        }
+      }
+      if (attempt < MAX_ATTEMPTS) {
+        const waitMs = 2000 * attempt
+        console.log(
+          `[Ollama] ⏳ Worker ${workerId} → ${call.key}: Esperando ${waitMs}ms antes de reintentar...`,
+        )
+        await new Promise((r) => setTimeout(r, waitMs))
       }
     }
+
+    if (partial) {
+      // Agotados los reintentos con alguna heurística aún sin analizar: se
+      // usa lo más completo que se obtuvo en vez de perder el lote entero.
+      console.warn(
+        `[Ollama] ⚠️ Worker ${workerId} → ${call.key}: sigue incompleto tras ${MAX_ATTEMPTS} intentos, faltan ${missingPositions(
+          call,
+          partial,
+        )
+          .map((p) => `H${p}`)
+          .join(', ')}; se usa la respuesta más completa`,
+      )
+      return { key: call.key, content: partial, error: null }
+    }
+
     console.error(
       `[Ollama] ❌ Worker ${workerId} → ${call.key}: AGOTÓ TODOS LOS REINTENTOS`,
     )
@@ -219,9 +267,7 @@ export async function generateAiReportWithOllama(
         `[Ollama] 👷 Worker ${workerId}: tarea ${i + 1} guardada en results["${result.key}"] = ${result.content ? result.content.length + ' chars' : 'NULL'}`,
       )
     }
-    console.log(
-      `[Ollama] 👷 Worker ${workerId}: no hay más tareas, terminando`,
-    )
+    console.log(`[Ollama] 👷 Worker ${workerId}: no hay más tareas, terminando`)
   }
 
   await Promise.all(

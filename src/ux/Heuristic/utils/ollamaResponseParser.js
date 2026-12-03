@@ -221,14 +221,16 @@ export function parseHeuristicBlocksGeneric(textString) {
   const starts = [...textString.matchAll(blockStartRegex)]
   if (starts.length === 0) return []
 
-  const seenPositions = new Set()
+  const indexByPosition = new Map()
   const blocks = []
   for (let i = 0; i < starts.length; i++) {
     const position = parseInt(starts[i][1], 10)
-    // Descarta repeticiones: el modelo a veces reescribe la misma
-    // heurística más adelante en la respuesta.
-    if (seenPositions.has(position)) continue
-    seenPositions.add(position)
+    // Repeticiones: el modelo a veces reescribe la misma heurística más
+    // adelante, y ollamaProvider concatena el reintento de un lote
+    // incompleto tras el primer intento. Se conserva la primera aparición,
+    // salvo que estuviera vacía y una posterior sí tenga contenido.
+    const seenAt = indexByPosition.get(position)
+    if (seenAt !== undefined && blockHasContent(blocks[seenAt])) continue
 
     const blockStart = starts[i].index
     const blockEnd =
@@ -238,8 +240,9 @@ export function parseHeuristicBlocksGeneric(textString) {
     const labeled = extractLabeledBlocks(blockText)
     const hasAnyLabel = Object.values(labeled).some(Boolean)
 
+    let block
     if (hasAnyLabel) {
-      blocks.push({
+      block = {
         id: `H${position}`,
         index: position - 1,
         compliance: '',
@@ -250,13 +253,13 @@ export function parseHeuristicBlocksGeneric(textString) {
         resumenEjecutivo: labeled.resumenEjecutivo,
         impactoMejora: '',
         lightSummary: '',
-      })
+      }
     } else {
       // Ninguna etiqueta reconocida: se usa el bloque completo (tras el
       // encabezado H{n}) como análisis general, para no perder el dato.
       const rawContent = blockText.replace(/^H\d+[^\n]*\n?/, '')
       const content = cleanBlockContent(rawContent)
-      blocks.push({
+      block = {
         id: `H${position}`,
         index: position - 1,
         compliance: '',
@@ -267,10 +270,27 @@ export function parseHeuristicBlocksGeneric(textString) {
         resumenEjecutivo: '',
         impactoMejora: '',
         lightSummary: content,
-      })
+      }
+    }
+
+    if (seenAt !== undefined) {
+      blocks[seenAt] = block
+    } else {
+      indexByPosition.set(position, blocks.length)
+      blocks.push(block)
     }
   }
   return blocks
+}
+
+/** true si el bloque tiene texto en algún subapartado. */
+export function blockHasContent(block) {
+  return [
+    block?.estadoActual,
+    block?.impactoExperiencia,
+    block?.planAccion,
+    block?.resumenEjecutivo,
+  ].some((t) => t && String(t).trim())
 }
 
 /**

@@ -13,6 +13,18 @@ import { installFakeOllama } from './harness/fakeOllama'
 import { reportProblems, range } from './harness/reportAssertions'
 import { runWithFakeTimers } from './harness/timers'
 
+// statistics.js (código de RUXAILAB) importa el store de Vuex, que importa
+// el plugin de Firebase, y este lanza si faltan las variables
+// VUE_APP_FIREBASE_* (en CI no hay .env). Misma convención que el resto de
+// specs del proyecto.
+jest.mock('@/app/plugins/firebase', () => ({
+  auth: { currentUser: null },
+  db: {},
+  storage: {},
+  database: {},
+  fbFunctions: {},
+}))
+
 jest.mock('@google/genai', () => require('./harness/fakeGemini').module)
 jest.mock('@/app/services/webSearchService', () => ({
   researchWebsite: jest.fn(),

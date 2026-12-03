@@ -9,6 +9,18 @@ import { buildOllamaPlan } from '@/ux/Heuristic/utils/aiReportPromptOllama'
 import { makeFinalReportItem } from './harness/fixtures'
 import { classifyPrompt, batchPositions } from './harness/fakeOllama'
 
+// statistics.js (código de RUXAILAB) importa el store de Vuex, que importa
+// el plugin de Firebase, y este lanza si faltan las variables
+// VUE_APP_FIREBASE_* (en CI no hay .env). Misma convención que el resto de
+// specs del proyecto.
+jest.mock('@/app/plugins/firebase', () => ({
+  auth: { currentUser: null },
+  db: {},
+  storage: {},
+  database: {},
+  fbFunctions: {},
+}))
+
 // Estimación conservadora: ~3 caracteres por token en español con cifras
 // (más pesimista que los 3.5 que usa el propio código en sus logs).
 const CHARS_PER_TOKEN = 3

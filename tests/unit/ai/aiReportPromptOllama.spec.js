@@ -37,22 +37,19 @@ const systemPrompt = (call) =>
 describe('buildOllamaPlan', () => {
   it.each([
     [1, 1],
-    [4, 1],
-    [5, 2],
-    [10, 3],
-    [15, 4],
-  ])(
-    'con %i heurísticas hace intro + %i lote(s) + conclusión',
-    (n, lotes) => {
-      const plan = buildOllamaPlan(makeFinalReportItem({ heuristics: n }), 'm')
-      expect(plan.calls.map((c) => c.key)).toEqual([
-        'intro_porcentajes',
-        ...Array.from({ length: lotes }, (_, i) => `analisis_lote_${i + 1}`),
-        'conclusion',
-      ])
-      expect(plan.meta.totalBatches).toBe(lotes)
-    },
-  )
+    [3, 1],
+    [4, 2],
+    [10, 4],
+    [15, 5],
+  ])('con %i heurísticas hace intro + %i lote(s) + conclusión', (n, lotes) => {
+    const plan = buildOllamaPlan(makeFinalReportItem({ heuristics: n }), 'm')
+    expect(plan.calls.map((c) => c.key)).toEqual([
+      'intro_porcentajes',
+      ...Array.from({ length: lotes }, (_, i) => `analisis_lote_${i + 1}`),
+      'conclusion',
+    ])
+    expect(plan.meta.totalBatches).toBe(lotes)
+  })
 
   it('cada heurística aparece en exactamente un lote (ninguna se pierde)', () => {
     const n = 15
@@ -63,6 +60,18 @@ describe('buildOllamaPlan', () => {
     expect([...positions].sort((a, b) => a - b)).toEqual(
       Array.from({ length: n }, (_, i) => i + 1),
     )
+  })
+
+  it('cada lote declara qué heurísticas debe devolver (para el reintento)', () => {
+    const plan = buildOllamaPlan(makeFinalReportItem({ heuristics: 10 }), 'm')
+    for (const call of plan.calls) {
+      if (call.key.startsWith('analisis_lote_')) {
+        expect(call.expectedPositions).toEqual(batchPositions(userPrompt(call)))
+        expect(call.expectedPositions.length).toBeLessThanOrEqual(3)
+      } else {
+        expect(call.expectedPositions).toBeUndefined()
+      }
+    }
   })
 
   it('los lotes van de la heurística más crítica a la menos crítica', () => {
@@ -85,12 +94,12 @@ describe('buildOllamaPlan', () => {
       const { num_ctx: numCtx, num_predict: numPredict } =
         call.requestBody.options
       const promptTokens = Math.ceil(
-        (systemPrompt(call).length + userPrompt(call).length) /
-          CHARS_PER_TOKEN,
+        (systemPrompt(call).length + userPrompt(call).length) / CHARS_PER_TOKEN,
       )
-      expect({ key: call.key, fits: promptTokens + numPredict <= numCtx }).toEqual(
-        { key: call.key, fits: true },
-      )
+      expect({
+        key: call.key,
+        fits: promptTokens + numPredict <= numCtx,
+      }).toEqual({ key: call.key, fits: true })
     }
   })
 

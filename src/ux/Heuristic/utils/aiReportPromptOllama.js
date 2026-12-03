@@ -10,7 +10,10 @@ import { OLLAMA_MODEL } from '@/shared/constants/models'
 import { SYSTEM_PROMPT } from './aiReportPrompt'
 import { sectionMarker, prepareReportData } from './promptDataHelpers'
 
-const HEURISTICS_PER_BATCH = 4
+// 3 y no 4: con 4 heurísticas el prompt + num_predict ocupaba ~12.240 de los
+// 12.288 tokens de num_ctx, y con comentarios reales Ollama recortaba la
+// entrada en silencio. Con 3 queda margen a costa de una llamada más.
+const HEURISTICS_PER_BATCH = 3
 
 const OLLAMA_SYSTEM_PROMPT = `${SYSTEM_PROMPT}
 
@@ -83,6 +86,11 @@ export function buildOllamaPlan(
   batchTexts.forEach((batch, i) => {
     calls.push({
       key: `analisis_lote_${i + 1}`,
+      // Heurísticas que DEBE devolver este lote: ollamaProvider lo usa para
+      // detectar si el modelo se saltó alguna y reintentar solo este lote.
+      expectedPositions: d.sortedByImpact
+        .slice(i * HEURISTICS_PER_BATCH, (i + 1) * HEURISTICS_PER_BATCH)
+        .map((h) => h.position),
       requestBody: {
         model,
         stream: false,

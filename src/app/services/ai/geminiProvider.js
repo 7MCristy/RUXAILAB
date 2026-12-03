@@ -121,11 +121,17 @@ const REPORT_SECTION_KEYS = [
  * haya hasta el final del texto en vez de perder la clave entera.
  */
 function extractJsonStringValue(content, key) {
-  const closedRegex = new RegExp(`"${key}"\\s*:\\s*"((?:\\\\.|[^"\\\\])*)"`, 's')
+  const closedRegex = new RegExp(
+    `"${key}"\\s*:\\s*"((?:\\\\.|[^"\\\\])*)"`,
+    's',
+  )
   const closedMatch = content.match(closedRegex)
   let raw = closedMatch ? closedMatch[1] : null
   if (raw == null) {
-    const openRegex = new RegExp(`"${key}"\\s*:\\s*"((?:\\\\.|[^"\\\\])*)$`, 's')
+    const openRegex = new RegExp(
+      `"${key}"\\s*:\\s*"((?:\\\\.|[^"\\\\])*)$`,
+      's',
+    )
     const openMatch = content.match(openRegex)
     raw = openMatch ? openMatch[1] : null
   }
@@ -338,8 +344,13 @@ export async function generateAiReportWithGemini(finalReportItem) {
         }, GEMINI_TIMEOUT)
 
         try {
-          const response = await client.models.generateContent(config, {
-            signal: controller.signal,
+          // El SDK solo lee la señal de cancelación desde config.abortSignal
+          // (un 2º argumento se ignora y el timeout nunca cortaba la
+          // petición). Se crea un objeto nuevo por intento para no reutilizar
+          // una señal ya abortada en el siguiente reintento.
+          const response = await client.models.generateContent({
+            ...config,
+            config: { ...config.config, abortSignal: controller.signal },
           })
 
           clearTimeout(timeoutId)
@@ -366,6 +377,17 @@ export async function generateAiReportWithGemini(finalReportItem) {
           }
         } catch (fetchError) {
           clearTimeout(timeoutId)
+
+          // Cancelado por nuestro timeout: el SDK puede envolver el
+          // AbortError con otro nombre o mensaje, así que se comprueba la
+          // propia señal para dar siempre el mismo error claro.
+          if (controller.signal.aborted) {
+            const timeoutError = new Error(
+              `Gemini API timeout después de ${GEMINI_TIMEOUT}ms`,
+            )
+            timeoutError.name = 'AbortError'
+            throw timeoutError
+          }
 
           const errMsg = fetchError?.message || ''
           if (

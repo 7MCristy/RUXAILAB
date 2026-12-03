@@ -51,6 +51,7 @@ const ENV_KEYS = [
   'VUE_APP_GEMINI_API_KEY',
   'VUE_APP_GEMINI_MODEL',
   'VUE_APP_ENABLE_WEB_RESEARCH',
+  'VUE_APP_GEMINI_TIMEOUT_MS',
 ]
 const savedEnv = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]))
 
@@ -187,7 +188,9 @@ describe('generateAiReportWithGemini — respuestas del modelo', () => {
   it('el harness detecta heurísticas que Gemini se saltó', async () => {
     const { provider, gemini } = loadProvider()
     gemini.respondWith(
-      geminiJsonResponse([], { analisis_heuristico: wellFormedAnalysis([1, 2, 4]) }),
+      geminiJsonResponse([], {
+        analisis_heuristico: wellFormedAnalysis([1, 2, 4]),
+      }),
     )
     const { sections } = await provider.generateAiReportWithGemini(item())
     expect(reportProblems(sections, range(N))).toEqual([
@@ -242,11 +245,32 @@ describe('generateAiReportWithGemini — errores de la API', () => {
     expect(gemini.calls).toHaveLength(1)
   })
 
-  it.todo(
-    'BUG conocido: el timeout no corta la petición — el AbortSignal se pasa ' +
-      'como 2º argumento de generateContent() y el SDK solo lo lee de ' +
-      'config.abortSignal',
-  )
+  it('timeout: cancela la petición vía config.abortSignal y lo dice', async () => {
+    jest.useFakeTimers()
+    const { provider, gemini } = loadProvider({
+      VUE_APP_GEMINI_TIMEOUT_MS: '5000',
+    })
+    gemini.hang()
+    await expect(
+      runWithFakeTimers(() => provider.generateAiReportWithGemini(item())),
+    ).rejects.toThrow('Gemini API timeout después de 5000ms')
+    const { params, rest } = gemini.calls[0]
+    expect(params.config.abortSignal.aborted).toBe(true)
+    expect(rest).toEqual([]) // ya no se pasa un 2º argumento que el SDK ignora
+    expect(gemini.calls).toHaveLength(1) // un timeout no se reintenta
+  })
+
+  it('cada reintento usa una señal nueva (no una ya cancelada)', async () => {
+    jest.useFakeTimers()
+    const { provider, gemini } = loadProvider()
+    gemini
+      .failWith(new Error('[503] UNAVAILABLE'))
+      .respondWith(geminiJsonResponse(range(N)))
+    await runWithFakeTimers(() => provider.generateAiReportWithGemini(item()))
+    const [s1, s2] = gemini.calls.map((c) => c.params.config.abortSignal)
+    expect(s1).not.toBe(s2)
+    expect(s2.aborted).toBe(false)
+  })
 })
 
 describe('testGeminiConnection', () => {

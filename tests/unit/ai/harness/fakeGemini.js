@@ -7,6 +7,8 @@
  *   const { gemini } = require('./harness/fakeGemini')
  *   gemini.respondWith('{"introduccion": "..."}')   // 1ª llamada
  *   gemini.failWith(new Error('429 RESOURCE_EXHAUSTED'))  // 2ª llamada
+ *   gemini.hang()   // no responde nunca; solo termina si se cancela
+ *                   // con config.abortSignal (como el SDK real)
  *
  * Cada llamada a `client.models.generateContent()` consume el siguiente
  * paso del guion, en orden. Si el guion se agota, la llamada falla con un
@@ -28,6 +30,10 @@ export const gemini = {
     script.push({ error })
     return this
   },
+  hang() {
+    script.push({ hang: true })
+    return this
+  },
   reset() {
     script.length = 0
     calls.length = 0
@@ -46,6 +52,19 @@ async function generateContent(params, ...rest) {
     )
   }
   if (step.error) throw step.error
+  if (step.hang) {
+    const signal = params?.config?.abortSignal
+    return new Promise((_, reject) => {
+      if (!signal) return // sin señal: se queda colgada para siempre
+      const abort = () => {
+        const e = new Error('This operation was aborted')
+        e.name = 'AbortError'
+        reject(e)
+      }
+      if (signal.aborted) abort()
+      else signal.addEventListener('abort', abort)
+    })
+  }
   return { text: step.text }
 }
 
